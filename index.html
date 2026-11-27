@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Samleng Studio — Khmer &amp; Multilingual Text-to-Speech</title>
+    <meta
+      name="description"
+      content="Text-to-speech studio for converting written content into high-quality downloadable audio in MP3, WAV, OGG, FLAC, and M4A with extensive Khmer voice options."
+    />
+    <meta property="og:title" content="Samleng Studio — Khmer &amp; Multilingual Text-to-Speech" />
+    <meta
+      property="og:description"
+      content="Convert Khmer and multilingual text into studio-quality audio files and download in MP3, WAV, OGG, FLAC, or M4A."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+Khmer:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          var desc = Object.getOwnPropertyDescriptor(window, 'fetch');
+          if (desc && typeof desc.get === 'function' && !desc.set && desc.configurable) {
+            Object.defineProperty(window, 'fetch', {
+              get: desc.get,
+              set: function () {},
+              enumerable: desc.enumerable,
+              configurable: true,
+            });
+          }
+        } catch (_) {}
+        window.addEventListener(
+          'error',
+          function (event) {
+            if (event && typeof event.filename === 'string' && event.filename.indexOf('chrome-extension://') === 0) {
+              event.preventDefault();
+            }
+          },
+          true,
+        );
+      })();
+    </script>
+  </head>
+  <body class="bg-slate-50 text-slate-900 antialiased selection:bg-blue-100 selection:text-blue-900">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

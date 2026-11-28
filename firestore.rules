@@ -1,0 +1,550 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny catch-all rule
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Shared hardened primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidAudioFormat(fmt) {
+      return fmt is string
+        && fmt.size() >= 2
+        && fmt.size() <= 10
+        && fmt in ['mp3', 'wav', 'ogg', 'flac', 'm4a'];
+    }
+
+    function isValidAudioQuality(q) {
+      return q is string
+        && q.size() >= 6
+        && q.size() <= 16
+        && q in ['standard', 'studio', 'master'];
+    }
+
+    function isValidDeliveryStyle(style) {
+      return style is string
+        && style.size() >= 4
+        && style.size() <= 32
+        && style in ['natural', 'news', 'storytelling', 'calm', 'energetic', 'formal', 'dramatic', 'whisper'];
+    }
+
+    // Entity Blueprint: UserProfile (/users/{userId})
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'displayName',
+          'photoUrl',
+          'defaultVoiceId',
+          'defaultFormat',
+          'defaultQuality',
+          'defaultSpeed',
+          'defaultPitchSemitones',
+          'defaultNormalize',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'photoUrl',
+          'defaultVoiceId',
+          'defaultFormat',
+          'defaultQuality',
+          'defaultSpeed',
+          'defaultPitchSemitones',
+          'defaultNormalize',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && data.displayName is string
+        && data.displayName.size() <= 120
+        && data.photoUrl is string
+        && data.photoUrl.size() <= 500
+        && data.defaultVoiceId is string
+        && data.defaultVoiceId.size() >= 1
+        && data.defaultVoiceId.size() <= 64
+        && data.defaultVoiceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidAudioFormat(data.defaultFormat)
+        && isValidAudioQuality(data.defaultQuality)
+        && data.defaultSpeed is number
+        && data.defaultSpeed >= 0.75
+        && data.defaultSpeed <= 1.35
+        && data.defaultPitchSemitones is number
+        && data.defaultPitchSemitones >= -4
+        && data.defaultPitchSemitones <= 4
+        && data.defaultNormalize is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Entity Blueprint: AudioClipRecord (/users/{userId}/clips/{clipId})
+    function isValidAudioClip(data, userId, clipId) {
+      return data.keys().hasAll([
+          'id',
+          'userId',
+          'title',
+          'text',
+          'mode',
+          'voiceId',
+          'voiceName',
+          'voiceKhmerName',
+          'voiceBId',
+          'voiceBName',
+          'deliveryStyle',
+          'customDirection',
+          'speed',
+          'pitchSemitones',
+          'normalize',
+          'defaultFormat',
+          'quality',
+          'durationSeconds',
+          'wavSizeBytes',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'userId',
+          'title',
+          'text',
+          'mode',
+          'voiceId',
+          'voiceName',
+          'voiceKhmerName',
+          'voiceBId',
+          'voiceBName',
+          'deliveryStyle',
+          'customDirection',
+          'speed',
+          'pitchSemitones',
+          'normalize',
+          'defaultFormat',
+          'quality',
+          'durationSeconds',
+          'wavSizeBytes',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == clipId
+        && isValidId(data.userId)
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 200
+        && data.text is string
+        && data.text.size() >= 1
+        && data.text.size() <= 5000
+        && data.mode is string
+        && data.mode.size() >= 6
+        && data.mode.size() <= 16
+        && data.mode in ['single', 'dialogue']
+        && data.voiceId is string
+        && data.voiceId.size() >= 1
+        && data.voiceId.size() <= 64
+        && data.voiceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.voiceName is string
+        && data.voiceName.size() >= 1
+        && data.voiceName.size() <= 64
+        && data.voiceKhmerName is string
+        && data.voiceKhmerName.size() >= 1
+        && data.voiceKhmerName.size() <= 64
+        && data.voiceBId is string
+        && data.voiceBId.size() <= 64
+        && data.voiceBName is string
+        && data.voiceBName.size() <= 64
+        && isValidDeliveryStyle(data.deliveryStyle)
+        && data.customDirection is string
+        && data.customDirection.size() <= 300
+        && data.speed is number
+        && data.speed >= 0.75
+        && data.speed <= 1.35
+        && data.pitchSemitones is number
+        && data.pitchSemitones >= -4
+        && data.pitchSemitones <= 4
+        && data.normalize is bool
+        && isValidAudioFormat(data.defaultFormat)
+        && isValidAudioQuality(data.quality)
+        && data.durationSeconds is number
+        && data.durationSeconds >= 0
+        && data.durationSeconds <= 3600
+        && data.wavSizeBytes is number
+        && data.wavSizeBytes >= 0
+        && data.wavSizeBytes <= 104857600
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Entity Blueprint: VideoHistoryRecord (/users/{userId}/videos/{videoId})
+    function isValidVideoRecord(data, userId, videoId) {
+      return data.keys().hasAll([
+          'id',
+          'userId',
+          'jobId',
+          'prompt',
+          'aspectRatio',
+          'duration',
+          'resolution',
+          'sourceImageName',
+          'mimeType',
+          'sizeBytes',
+          'model',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'userId',
+          'jobId',
+          'prompt',
+          'aspectRatio',
+          'duration',
+          'resolution',
+          'sourceImageName',
+          'mimeType',
+          'sizeBytes',
+          'model',
+          'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.id == videoId
+        && isValidId(data.userId)
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && isValidId(data.jobId)
+        && data.prompt is string
+        && data.prompt.size() >= 1
+        && data.prompt.size() <= 1000
+        && data.aspectRatio is string
+        && data.aspectRatio.size() >= 4
+        && data.aspectRatio.size() <= 8
+        && data.aspectRatio in ['16:9', '9:16']
+        && data.duration is string
+        && data.duration.size() >= 2
+        && data.duration.size() <= 8
+        && data.duration in ['5s', '8s', '10s']
+        && data.resolution is string
+        && data.resolution.size() >= 4
+        && data.resolution.size() <= 10
+        && data.resolution in ['720p', '1080p']
+        && data.sourceImageName is string
+        && data.sourceImageName.size() >= 1
+        && data.sourceImageName.size() <= 200
+        && data.mimeType is string
+        && data.mimeType.size() >= 9
+        && data.mimeType.size() <= 32
+        && data.mimeType in ['video/mp4', 'video/webm']
+        && data.sizeBytes is number
+        && data.sizeBytes >= 0
+        && data.sizeBytes <= 524288000
+        && data.model is string
+        && data.model.size() >= 1
+        && data.model.size() <= 64
+        && data.createdAt is timestamp;
+    }
+
+    // Entity Blueprint: BookProjectRecord (/users/{userId}/bookProjects/{projectId})
+    function isValidBookProject(data, userId, projectId) {
+      return data.keys().hasAll([
+          'id',
+          'userId',
+          'title',
+          'subtitle',
+          'author',
+          'language',
+          'ageGroup',
+          'templateId',
+          'artStyle',
+          'trimSize',
+          'fontScale',
+          'storyIdea',
+          'moral',
+          'characters',
+          'pages',
+          'pageCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'userId',
+          'title',
+          'subtitle',
+          'author',
+          'language',
+          'ageGroup',
+          'templateId',
+          'artStyle',
+          'trimSize',
+          'fontScale',
+          'storyIdea',
+          'moral',
+          'characters',
+          'pages',
+          'pageCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == projectId
+        && isValidId(data.userId)
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 160
+        && data.subtitle is string
+        && data.subtitle.size() <= 220
+        && data.author is string
+        && data.author.size() >= 1
+        && data.author.size() <= 100
+        && data.language is string
+        && data.language.size() >= 5
+        && data.language.size() <= 16
+        && data.language in ['khmer', 'english', 'bilingual']
+        && data.ageGroup is string
+        && data.ageGroup.size() >= 3
+        && data.ageGroup.size() <= 8
+        && data.ageGroup in ['3-5', '6-8', '9-12']
+        && data.templateId is string
+        && data.templateId.size() >= 6
+        && data.templateId.size() <= 32
+        && data.templateId in ['classic-storybook', 'khmer-folktale', 'bilingual-reader', 'picture-spread']
+        && data.artStyle is string
+        && data.artStyle.size() >= 6
+        && data.artStyle.size() <= 32
+        && data.artStyle in ['watercolor-storybook', '3d-cartoon', 'hand-drawn-storybook', 'modern-digital', 'khmer-folk-art', 'pastel-gouache', 'bright-cartoon']
+        && data.trimSize is string
+        && data.trimSize.size() >= 6
+        && data.trimSize.size() <= 24
+        && data.trimSize in ['square-8.5', 'a4-landscape', 'letter-portrait']
+        && data.fontScale is string
+        && data.fontScale.size() >= 5
+        && data.fontScale.size() <= 16
+        && data.fontScale in ['normal', 'large', 'extra-large']
+        && data.storyIdea is string
+        && data.storyIdea.size() <= 1200
+        && data.moral is string
+        && data.moral.size() <= 300
+        && data.characters is list
+        && data.characters.size() <= 8
+        && (data.characters.size() == 0 || data.characters[0] is map)
+        && data.pages is list
+        && data.pages.size() >= 1
+        && data.pages.size() <= 16
+        && data.pages[0] is map
+        && data.pageCount is number
+        && data.pageCount >= 1
+        && data.pageCount <= 16
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Collection: /users/{userId} (PII Isolated, strictly owner-only, no list)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Sync profile identity fields on Google sign-in
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'photoUrl', 'updatedAt'])
+          // Action 2: Update default studio voice/export preferences
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'defaultVoiceId',
+            'defaultFormat',
+            'defaultQuality',
+            'defaultSpeed',
+            'defaultPitchSemitones',
+            'defaultNormalize',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+
+      // Subcollection: /users/{userId}/clips/{clipId}
+      match /clips/{clipId} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(clipId)
+          && isOwner(userId)
+          && (resource == null || existing().userId == request.auth.uid);
+
+        allow list: if isSignedIn()
+          && isOwner(userId)
+          && resource.data.userId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(clipId)
+          && isOwner(userId)
+          && isValidAudioClip(incoming(), userId, clipId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(clipId)
+          && isOwner(userId)
+          && isValidAudioClip(incoming(), userId, clipId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title',
+              'defaultFormat',
+              'quality',
+              'updatedAt'
+            ])
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(clipId)
+          && isOwner(userId)
+          && existing().userId == request.auth.uid;
+      }
+
+      // Subcollection: /users/{userId}/videos/{videoId}
+      match /videos/{videoId} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(videoId)
+          && isOwner(userId)
+          && (resource == null || existing().userId == request.auth.uid);
+
+        allow list: if isSignedIn()
+          && isOwner(userId)
+          && resource.data.userId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(videoId)
+          && isOwner(userId)
+          && isValidVideoRecord(incoming(), userId, videoId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(videoId)
+          && isOwner(userId)
+          && existing().userId == request.auth.uid;
+      }
+
+      // Subcollection: /users/{userId}/bookProjects/{projectId}
+      match /bookProjects/{projectId} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(projectId)
+          && isOwner(userId)
+          && (resource == null || existing().userId == request.auth.uid);
+
+        allow list: if isSignedIn()
+          && isOwner(userId)
+          && resource.data.userId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(projectId)
+          && isOwner(userId)
+          && isValidBookProject(incoming(), userId, projectId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(projectId)
+          && isOwner(userId)
+          && isValidBookProject(incoming(), userId, projectId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title',
+              'subtitle',
+              'author',
+              'language',
+              'ageGroup',
+              'templateId',
+              'artStyle',
+              'trimSize',
+              'fontScale',
+              'storyIdea',
+              'moral',
+              'characters',
+              'pages',
+              'pageCount',
+              'updatedAt'
+            ])
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(projectId)
+          && isOwner(userId)
+          && existing().userId == request.auth.uid;
+      }
+    }
+  }
+}

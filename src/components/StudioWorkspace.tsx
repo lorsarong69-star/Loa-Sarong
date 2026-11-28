@@ -15,6 +15,7 @@ import {
   DELIVERY_STYLES,
   SAMPLE_SCRIPTS,
   VOICE_PROFILES,
+  getDeliveryStyleById,
   getVoiceById,
 } from '../data/voices';
 import type {
@@ -33,6 +34,7 @@ import {
   languageLabel,
   qualityLabel,
 } from '../utils/audioUtils';
+import { PitchWaveVisualizer } from './PitchWaveVisualizer';
 import { VoiceSidebar } from './VoiceSidebar';
 import { WaveformPlayer } from './WaveformPlayer';
 
@@ -49,6 +51,8 @@ interface StudioWorkspaceProps {
   onSelectVoiceB: (voiceId: string) => void;
   deliveryStyle: DeliveryStyleId;
   onDeliveryStyleChange: (style: DeliveryStyleId) => void;
+  deliveryStyleB: DeliveryStyleId;
+  onDeliveryStyleBChange: (style: DeliveryStyleId) => void;
   customDirection: string;
   onCustomDirectionChange: (val: string) => void;
   speed: number;
@@ -97,6 +101,8 @@ export function StudioWorkspace({
   onSelectVoiceB,
   deliveryStyle,
   onDeliveryStyleChange,
+  deliveryStyleB,
+  onDeliveryStyleBChange,
   customDirection,
   onCustomDirectionChange,
   speed,
@@ -126,6 +132,8 @@ export function StudioWorkspace({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const voiceA = getVoiceById(selectedVoiceId);
   const voiceB = getVoiceById(selectedVoiceBId);
+  const activeStyleA = getDeliveryStyleById(deliveryStyle);
+  const activeStyleB = getDeliveryStyleById(deliveryStyleB);
   const analysis = analyzeScript(scriptText, speed);
   const limitState = getCharacterLimitState(scriptText.length, MAX_SCRIPT_CHARACTERS);
 
@@ -153,6 +161,7 @@ export function StudioWorkspace({
         <VoiceSidebar
           voices={VOICE_PROFILES}
           selectedVoiceId={selectedVoiceId}
+          activeStyleLabel={activeStyleA.label}
           onSelectVoice={onSelectVoice}
           previewingVoiceId={previewingVoiceId}
           loadingPreviewVoiceId={loadingPreviewVoiceId}
@@ -418,12 +427,19 @@ export function StudioWorkspace({
               <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
                 {/* Column 1: Delivery Style & Voice Design */}
                 <div className="space-y-2.5">
-                  <label
-                    htmlFor="delivery-style-select"
-                    className="block text-xs font-semibold text-slate-700"
-                  >
-                    Delivery Style &amp; Mood
-                  </label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="delivery-style-select"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      {mode === 'dialogue'
+                        ? `Delivery Style · ${voiceA.name}`
+                        : 'Delivery Style & Mood'}
+                    </label>
+                    <span className="text-[11px] font-medium text-blue-700 whitespace-nowrap">
+                      All {DELIVERY_STYLES.length} skills
+                    </span>
+                  </div>
                   <select
                     id="delivery-style-select"
                     value={deliveryStyle}
@@ -436,6 +452,36 @@ export function StudioWorkspace({
                       </option>
                     ))}
                   </select>
+
+                  {mode === 'dialogue' ? (
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="delivery-style-b-select"
+                        className="block text-xs font-semibold text-slate-700"
+                      >
+                        Delivery Style · {voiceB.name}
+                      </label>
+                      <select
+                        id="delivery-style-b-select"
+                        value={deliveryStyleB}
+                        onChange={(e) => onDeliveryStyleBChange(e.target.value as DeliveryStyleId)}
+                        className="w-full px-3 py-2 text-sm text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
+                      >
+                        {DELIVERY_STYLES.map((style) => (
+                          <option key={style.id} value={style.id}>
+                            {style.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <p
+                      data-testid="active-style-hint"
+                      className="text-[11px] leading-snug text-slate-500"
+                    >
+                      {voiceA.name} performs <span className="font-medium text-slate-700">{activeStyleA.label}</span>: {activeStyleA.promptHint}
+                    </p>
+                  )}
 
                   <div>
                     <label
@@ -480,9 +526,20 @@ export function StudioWorkspace({
                     <label htmlFor="pitch-range" className="font-semibold text-slate-700">
                       Vocal Pitch Shift
                     </label>
-                    <span className="font-mono tabular-nums text-slate-700 font-medium">
-                      {pitchSemitones > 0 ? `+${pitchSemitones}` : pitchSemitones} st
-                    </span>
+                    <div className="flex items-center gap-2">
+                      {pitchSemitones !== 0 && (
+                        <button
+                          type="button"
+                          onClick={() => onPitchChange(0)}
+                          className="text-[11px] font-medium text-blue-700 hover:text-blue-800"
+                        >
+                          Reset
+                        </button>
+                      )}
+                      <span className="font-mono tabular-nums text-slate-700 font-medium">
+                        {pitchSemitones > 0 ? `+${pitchSemitones}` : pitchSemitones} st
+                      </span>
+                    </div>
                   </div>
                   <input
                     id="pitch-range"
@@ -493,6 +550,12 @@ export function StudioWorkspace({
                     value={pitchSemitones}
                     onChange={(e) => onPitchChange(Number(e.target.value))}
                     className="studio-slider w-full"
+                  />
+
+                  <PitchWaveVisualizer
+                    pitchSemitones={pitchSemitones}
+                    speed={speed}
+                    voiceGender={voiceA.gender === 'Male' ? 'male' : 'female'}
                   />
 
                   <label className="inline-flex items-center gap-2 pt-0.5 text-xs text-slate-700 select-none cursor-pointer">
@@ -609,12 +672,25 @@ export function StudioWorkspace({
                 <div className="flex items-center gap-2 text-xs text-slate-600 min-w-0">
                   <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
                   <span className="truncate font-khmer">
-                    <strong className="font-semibold text-slate-900">
-                      {voiceA.name} ({voiceA.khmerName})
-                    </strong>
-                    {mode === 'dialogue' ? ` + ${voiceB.name} (${voiceB.khmerName})` : ''}
-                    {' · '}
-                    {DELIVERY_STYLES.find((s) => s.id === deliveryStyle)?.label}
+                    {mode === 'dialogue' ? (
+                      <>
+                        <strong className="font-semibold text-slate-900">
+                          {voiceA.name} ({activeStyleA.label})
+                        </strong>
+                        {' + '}
+                        <strong className="font-semibold text-slate-900">
+                          {voiceB.name} ({activeStyleB.label})
+                        </strong>
+                      </>
+                    ) : (
+                      <>
+                        <strong className="font-semibold text-slate-900">
+                          {voiceA.name} ({voiceA.khmerName})
+                        </strong>
+                        {' · '}
+                        {activeStyleA.label}
+                      </>
+                    )}
                     {' · '}
                     {selectedFormat.toUpperCase()} ({qualityLabel(selectedQuality, selectedFormat)})
                   </span>

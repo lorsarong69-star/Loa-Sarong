@@ -280,3 +280,98 @@ export function computeWavDurationFromBytes(byteLength: number): number {
   const pcmBytes = Math.max(0, byteLength - 44);
   return Math.max(0.1, pcmBytes / (24000 * 2));
 }
+
+export interface PitchProfile {
+  semitones: number;
+  ratio: number;
+  percentDelta: number;
+  baseHz: number;
+  estimatedHz: number;
+  cycles: number;
+  harmonicTilt: number;
+  toneLabel: string;
+}
+
+/**
+ * Computes equal-temperament pitch shift acoustics matching the FFmpeg asetrate pitch shifter.
+ */
+export function getPitchProfile(
+  pitchSemitones: number,
+  voiceGender: 'female' | 'male' = 'female',
+): PitchProfile {
+  const { pitchSemitones: safeSt } = clampAudioSettings(1.0, pitchSemitones);
+  const ratio = Math.pow(2, safeSt / 12);
+  const percentDelta = Math.round((ratio - 1) * 100);
+  const baseHz = voiceGender === 'male' ? 125 : 210;
+  const estimatedHz = Math.round(baseHz * ratio);
+  const cycles = Math.round(3.2 * ratio * 100) / 100;
+  // Subtle harmonic brightness shift: warmer/rounder on negative pitch, crisper on positive pitch
+  const harmonicTilt = Math.max(-1, Math.min(1, safeSt / 4));
+
+  let toneLabel = 'Natural';
+  if (safeSt <= -2.5) {
+    toneLabel = 'Deep & Warm';
+  } else if (safeSt < 0) {
+    toneLabel = 'Slightly Deeper';
+  } else if (safeSt >= 2.5) {
+    toneLabel = 'Bright & High';
+  } else if (safeSt > 0) {
+    toneLabel = 'Slightly Brighter';
+  }
+
+  return {
+    semitones: safeSt,
+    ratio,
+    percentDelta,
+    baseHz,
+    estimatedHz,
+    cycles,
+    harmonicTilt,
+    toneLabel,
+  };
+}
+
+/**
+ * Evaluates a Hanning-windowed acoustic wave sample in [-1, 1] for normalized x in [0, 1].
+ */
+export function samplePitchWaveY(
+  t: number,
+  cycles: number,
+  phase: number,
+  harmonicTilt = 0,
+): number {
+  const clampedT = Math.max(0, Math.min(1, t));
+  // Smooth Hanning envelope keeps wave anchored cleanly at both left & right edges
+  const envelope = Math.sin(Math.PI * clampedT);
+  const theta = clampedT * cycles * Math.PI * 2 + phase;
+  const secondHarmonicWeight = 0.22 + harmonicTilt * 0.1;
+  const thirdHarmonicWeight = Math.max(0.02, 0.08 + harmonicTilt * 0.06);
+  const composite =
+    Math.sin(theta) +
+    secondHarmonicWeight * Math.sin(theta * 2 + 0.4) +
+    thirdHarmonicWeight * Math.sin(theta * 3 - 0.3);
+  const norm = 1 + Math.abs(secondHarmonicWeight) + thirdHarmonicWeight;
+  return (composite / norm) * envelope;
+}
+
+/**
+ * Composes an unambiguous TTS speech style directive where the user's selected
+ * Delivery Style & Mood is authoritative for any voice persona, preventing
+ * voice identity traits from contradicting the chosen mood.
+ */
+export function composeSpeechStyleInstruction(
+  voice: { voiceIdentityPrompt: string },
+  styleOption: { label: string; promptHint: string },
+  customDirection = '',
+): string {
+  const pieces = [
+    voice.voiceIdentityPrompt.trim(),
+    `Delivery Style & Mood (${styleOption.label}): ${styleOption.promptHint.trim()}`,
+  ];
+  const trimmedCustom = customDirection.trim();
+  if (trimmedCustom) {
+    pieces.push(`Additional vocal direction: ${trimmedCustom}`);
+  }
+  return pieces.join(' ');
+}
+

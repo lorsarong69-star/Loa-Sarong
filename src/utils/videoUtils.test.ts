@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  MAX_MOTION_PROMPT_CHARS,
+  VIRAL_MOTION_DIRECTIONS,
   buildVideoDownloadFilename,
+  composeVideoPrompt,
   formatElapsedSeconds,
   normalizeVideoAspectRatio,
   normalizeVideoDuration,
@@ -35,14 +38,20 @@ test('parseImageDataUrl extracts mimeType and base64 for supported image types',
   assert.equal(parseImageDataUrl('not-a-data-url'), null);
 });
 
-test('validateVideoAnimateInput enforces photo, mime, prompt, and aspect ratio rules', () => {
-  const missingPhoto = validateVideoAnimateInput({
-    imageBase64: '',
-    mimeType: 'image/png',
-    prompt: 'Gentle breeze',
-    aspectRatio: '16:9',
+test('validateVideoAnimateInput supports both text-to-video and image-to-video with strict checks', () => {
+  const textOnly = validateVideoAnimateInput({
+    prompt: 'Street food sizzling in Phnom Penh night market',
+    motionDirectionId: 'asmr-satisfying',
+    aspectRatio: '9:16',
+    duration: '8s',
+    resolution: '720p',
   });
-  assert.equal(missingPhoto.ok, false);
+  assert.equal(textOnly.ok, true);
+  if (textOnly.ok) {
+    assert.equal(textOnly.value.imageBase64, undefined);
+    assert.equal(textOnly.value.motionDirectionId, 'asmr-satisfying');
+    assert.equal(textOnly.value.aspectRatio, '9:16');
+  }
 
   const badMime = validateVideoAnimateInput({
     imageBase64: 'AAAA',
@@ -68,22 +77,41 @@ test('validateVideoAnimateInput enforces photo, mime, prompt, and aspect ratio r
   });
   assert.equal(badRatio.ok, false);
 
-  const valid = validateVideoAnimateInput({
+  const validWithPhoto = validateVideoAnimateInput({
     imageBase64: 'iVBORw0KGgo=',
     mimeType: 'image/jpg',
     prompt: '  Clouds drift softly across the Angkor skyline  ',
+    motionDirectionId: 'fpv-drone',
     aspectRatio: '9:16',
     duration: '10s',
     resolution: '1080p',
   });
-  assert.equal(valid.ok, true);
-  if (valid.ok) {
-    assert.equal(valid.value.mimeType, 'image/jpeg');
-    assert.equal(valid.value.aspectRatio, '9:16');
-    assert.equal(valid.value.duration, '10s');
-    assert.equal(valid.value.resolution, '1080p');
-    assert.equal(valid.value.prompt, 'Clouds drift softly across the Angkor skyline');
+  assert.equal(validWithPhoto.ok, true);
+  if (validWithPhoto.ok) {
+    assert.equal(validWithPhoto.value.mimeType, 'image/jpeg');
+    assert.equal(validWithPhoto.value.aspectRatio, '9:16');
+    assert.equal(validWithPhoto.value.duration, '10s');
+    assert.equal(validWithPhoto.value.resolution, '1080p');
+    assert.equal(validWithPhoto.value.motionDirectionId, 'fpv-drone');
+    assert.equal(validWithPhoto.value.prompt, 'Clouds drift softly across the Angkor skyline');
   }
+});
+
+test('composeVideoPrompt blends viral motion directions while enforcing max length', () => {
+  assert.ok(VIRAL_MOTION_DIRECTIONS.length >= 8);
+
+  const customOnly = composeVideoPrompt('Sunrise over Mekong River', 'custom');
+  assert.equal(customOnly, 'Sunrise over Mekong River');
+
+  const viralPrompt = composeVideoPrompt('Iced coffee swirling with milk', 'product-orbit');
+  assert.match(viralPrompt, /Iced coffee swirling with milk/);
+  assert.match(viralPrompt, /Product Showcase 360°/);
+  assert.ok(viralPrompt.length <= MAX_MOTION_PROMPT_CHARS);
+
+  const longUserPrompt = 'A'.repeat(980);
+  const capped = composeVideoPrompt(longUserPrompt, 'tiktok-hook-zoom');
+  assert.ok(capped.length <= MAX_MOTION_PROMPT_CHARS);
+  assert.match(capped, /TikTok Hook Zoom/);
 });
 
 test('buildVideoDownloadFilename produces clean aspect-tagged mp4 filenames', () => {

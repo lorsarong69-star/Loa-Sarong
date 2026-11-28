@@ -5,6 +5,7 @@ import type { WorkspaceTab } from '../types/tts';
 interface TopBarProps {
   activeTab: WorkspaceTab;
   onSelectTab: (tab: WorkspaceTab) => void;
+  bookCount: number;
   clipCount: number;
   videoCount: number;
   onImportTextClick: () => void;
@@ -15,19 +16,19 @@ interface TopBarProps {
   onSignOut: () => void;
 }
 
-const NAV_ITEMS: Array<{ id: WorkspaceTab; label: string }> = [
-  { id: 'studio', label: 'Studio' },
-  { id: 'video', label: 'Animate Video' },
-  { id: 'voices', label: 'Khmer Voices' },
-  { id: 'library', label: 'Audio Library' },
-  { id: 'formats', label: 'Format Guide' },
+const NAV_ITEMS: Array<{ id: WorkspaceTab; label: string; mobileLabel: string }> = [
+  { id: 'books', label: "Kids' Book Design", mobileLabel: 'Books' },
+  { id: 'studio', label: 'Voice Studio', mobileLabel: 'Voice' },
+  { id: 'voices', label: 'Khmer Voices', mobileLabel: 'Voices' },
+  { id: 'library', label: 'Audio Library', mobileLabel: 'Library' },
+  { id: 'formats', label: 'Format Guide', mobileLabel: 'Formats' },
 ];
 
 export function TopBar({
   activeTab,
   onSelectTab,
+  bookCount,
   clipCount,
-  videoCount,
   onImportTextClick,
   user,
   authLoading,
@@ -39,11 +40,11 @@ export function TopBar({
 
   return (
     <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3 sm:gap-6">
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3 sm:gap-5">
         {/* Zone 1: Single text element brand wordmark */}
         <button
           type="button"
-          onClick={() => onSelectTab('studio')}
+          onClick={() => onSelectTab('books')}
           className="text-base sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-700 rounded"
         >
           Samleng Studio
@@ -52,7 +53,7 @@ export function TopBar({
         {/* Zone 2: Clean single-line text navigation links */}
         <nav
           aria-label="Primary navigation"
-          className="hidden md:flex items-center gap-6 lg:gap-7 text-sm font-medium"
+          className="hidden lg:flex items-center gap-5 xl:gap-6 text-sm font-medium"
         >
           {NAV_ITEMS.map((item) => {
             const isActive = activeTab === item.id;
@@ -70,8 +71,8 @@ export function TopBar({
               >
                 <span>
                   {item.label}
+                  {item.id === 'books' && bookCount > 1 ? ` (${bookCount})` : ''}
                   {item.id === 'library' && clipCount > 0 ? ` (${clipCount})` : ''}
-                  {item.id === 'video' && videoCount > 0 ? ` (${videoCount})` : ''}
                 </span>
                 {isActive && (
                   <span
@@ -90,7 +91,7 @@ export function TopBar({
             type="button"
             onClick={onImportTextClick}
             aria-label="Import Text"
-            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-800 bg-slate-100 hover:bg-slate-200/80 border border-slate-200/80 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-medium text-slate-800 bg-slate-100 hover:bg-slate-200/80 border border-slate-200/80 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
           >
             <Upload className="w-4 h-4 text-slate-600" aria-hidden="true" />
             <span className="hidden sm:inline">Import Text</span>
@@ -114,7 +115,7 @@ export function TopBar({
                     {userInitial}
                   </span>
                 )}
-                <span className="hidden xl:inline text-xs font-medium text-slate-700 max-w-[120px] truncate px-1">
+                <span className="hidden xl:inline text-xs font-medium text-slate-700 max-w-[110px] truncate px-1">
                   {user.displayName || user.email}
                 </span>
                 <button
@@ -142,23 +143,13 @@ export function TopBar({
         </div>
       </div>
 
-      {/* Mobile navigation strip (compact, under 15% mobile sticky cap) */}
+      {/* Tablet & Mobile navigation strip (compact, under 15% mobile sticky cap) */}
       <nav
         aria-label="Mobile navigation"
-        className="flex md:hidden items-center justify-between border-t border-slate-100 px-1 bg-white overflow-x-auto"
+        className="flex lg:hidden items-center justify-between border-t border-slate-100 px-1 bg-white overflow-x-auto"
       >
         {NAV_ITEMS.map((item) => {
           const isActive = activeTab === item.id;
-          const mobileLabel =
-            item.id === 'video'
-              ? 'Video'
-              : item.id === 'voices'
-                ? 'Voices'
-                : item.id === 'library'
-                  ? 'Library'
-                  : item.id === 'formats'
-                    ? 'Formats'
-                    : item.label;
           return (
             <button
               key={item.id}
@@ -171,9 +162,8 @@ export function TopBar({
                   : 'border-transparent text-slate-600'
               }`}
             >
-              {mobileLabel}
+              {item.mobileLabel}
               {item.id === 'library' && clipCount > 0 ? ` (${clipCount})` : ''}
-              {item.id === 'video' && videoCount > 0 ? ` (${videoCount})` : ''}
             </button>
           );
         })}

@@ -5,6 +5,7 @@ import type { VoiceCategory, VoiceProfile } from '../types/tts';
 interface VoiceSidebarProps {
   voices: VoiceProfile[];
   selectedVoiceId: string;
+  activeStyleLabel: string;
   onSelectVoice: (voiceId: string) => void;
   previewingVoiceId: string | null;
   loadingPreviewVoiceId: string | null;
@@ -15,15 +16,16 @@ interface VoiceSidebarProps {
 const FILTER_TABS: Array<{ id: VoiceCategory; label: string }> = [
   { id: 'all', label: 'All' },
   { id: 'khmer', label: 'Khmer' },
-  { id: 'news', label: 'News' },
-  { id: 'narration', label: 'Narration' },
-  { id: 'storytelling', label: 'Story' },
+  { id: 'female', label: 'Female' },
+  { id: 'male', label: 'Male' },
+  { id: 'bilingual', label: 'Bilingual' },
   { id: 'english', label: 'English' },
 ];
 
 export function VoiceSidebar({
   voices,
   selectedVoiceId,
+  activeStyleLabel,
   onSelectVoice,
   previewingVoiceId,
   loadingPreviewVoiceId,
@@ -108,6 +110,11 @@ export function VoiceSidebar({
             );
           })}
         </div>
+
+        <p className="text-[11px] text-slate-500">
+          Every voice supports all 8 Delivery Styles &amp; Moods · Previewing in{' '}
+          <span className="font-medium text-slate-700">{activeStyleLabel}</span>
+        </p>
       </div>
 
       <div className="flex-1 overflow-y-auto divide-y divide-slate-100 max-h-[340px] lg:max-h-none pb-2">
@@ -171,7 +178,7 @@ export function VoiceSidebar({
                     <span className="truncate">{voice.role}</span>
                   </div>
                   <div className="mt-0.5 text-[11px] text-slate-400 truncate">
-                    {voice.language} · {voice.accentNote}
+                    {voice.language} · All {voice.supportedStyles.length} styles
                   </div>
                 </button>
 
@@ -182,9 +189,9 @@ export function VoiceSidebar({
                   aria-label={
                     isPlaying
                       ? `Stop ${voice.name} voice preview`
-                      : `Preview ${voice.name} voice`
+                      : `Preview ${voice.name} voice in ${activeStyleLabel} style`
                   }
-                  title={`Audition ${voice.name} (${voice.khmerName})`}
+                  title={`Audition ${voice.name} (${voice.khmerName}) — ${activeStyleLabel}`}
                   className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
                     isPlaying
                       ? 'bg-blue-700 text-white border-blue-700'

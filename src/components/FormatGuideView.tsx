@@ -1,10 +1,12 @@
-import { AUDIO_FORMATS } from '../data/voices';
+import { AUDIO_FORMATS, VOICE_PROFILES } from '../data/voices';
 
 interface FormatGuideViewProps {
   onGoToStudio: () => void;
 }
 
 export function FormatGuideView({ onGoToStudio }: FormatGuideViewProps) {
+  const khmerVoiceCount = VOICE_PROFILES.filter((v) => v.category.includes('khmer')).length;
+
   return (
     <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-6 space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-slate-200 pb-5">
@@ -87,7 +89,7 @@ export function FormatGuideView({ onGoToStudio }: FormatGuideViewProps) {
               02. Shape Tone with Voice Design
             </h3>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Combine any of the 12 Khmer sound profiles with Delivery Style presets or custom vocal direction (for example, “warm ceremonial tone with slow emphasis”) to dial in exact mood.
+              Combine any of the {khmerVoiceCount} Khmer sound profiles with Delivery Style presets or custom vocal direction (for example, “warm ceremonial tone with slow emphasis”) to dial in exact mood.
             </p>
           </div>
 

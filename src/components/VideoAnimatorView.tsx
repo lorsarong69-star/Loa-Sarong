@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Download,
+  Eraser,
   Film,
+  Flame,
   ImagePlus,
   Loader2,
   RectangleHorizontal,
@@ -20,14 +22,18 @@ import type {
   VideoDuration,
   VideoJobPollResponse,
   VideoResolution,
+  ViralMotionDirectionId,
 } from '../types/video';
 import { formatFileSize } from '../utils/audioUtils';
 import {
   MAX_IMAGE_FILE_BYTES,
   MAX_MOTION_PROMPT_CHARS,
   MOTION_PRESETS,
+  VIRAL_MOTION_DIRECTIONS,
   buildVideoDownloadFilename,
+  composeVideoPrompt,
   formatElapsedSeconds,
+  getViralMotionDirection,
   parseImageDataUrl,
 } from '../utils/videoUtils';
 
@@ -54,8 +60,10 @@ export function VideoAnimatorView({
   onDeleteVideo,
 }: VideoAnimatorViewProps) {
   const [photo, setPhoto] = useState<UploadedPhoto | null>(null);
-  const [prompt, setPrompt] = useState<string>(MOTION_PRESETS[0].prompt);
-  const [aspectRatio, setAspectRatio] = useState<VideoAspectRatio>('16:9');
+  const [prompt, setPrompt] = useState<string>('');
+  const [motionDirectionId, setMotionDirectionId] =
+    useState<ViralMotionDirectionId>('tiktok-hook-zoom');
+  const [aspectRatio, setAspectRatio] = useState<VideoAspectRatio>('9:16');
   const [duration, setDuration] = useState<VideoDuration>('8s');
   const [resolution, setResolution] = useState<VideoResolution>('720p');
 
@@ -73,6 +81,7 @@ export function VideoAnimatorView({
   const elapsedTimerRef = useRef<number | null>(null);
 
   const activeVideo = videos.find((v) => v.id === activeVideoId) ?? null;
+  const selectedDirection = getViralMotionDirection(motionDirectionId);
 
   const stopPolling = () => {
     activeJobIdRef.current = null;
@@ -94,7 +103,8 @@ export function VideoAnimatorView({
 
   const readImageFile = (file: File) => {
     setErrorMessage(null);
-    const normalizedType = file.type.toLowerCase() === 'image/jpg' ? 'image/jpeg' : file.type.toLowerCase();
+    const normalizedType =
+      file.type.toLowerCase() === 'image/jpg' ? 'image/jpeg' : file.type.toLowerCase();
     if (!['image/png', 'image/jpeg', 'image/webp'].includes(normalizedType)) {
       setErrorMessage('Unsupported image format. Please choose a PNG, JPG, or WebP photo.');
       return;
@@ -168,18 +178,16 @@ export function VideoAnimatorView({
 
   const handleGenerateVideo = async () => {
     if (isGenerating) return;
-    if (!photo) {
-      setErrorMessage('Please upload a photo before generating a video.');
-      return;
-    }
     const trimmedPrompt = prompt.trim();
     if (!trimmedPrompt) {
-      setErrorMessage('Please describe how you want the photo to animate.');
+      setErrorMessage(
+        'Please enter a video prompt describing the scene or motion you want to create.',
+      );
       return;
     }
     if (trimmedPrompt.length > MAX_MOTION_PROMPT_CHARS) {
       setErrorMessage(
-        `Motion prompt must be ${MAX_MOTION_PROMPT_CHARS.toLocaleString()} characters or fewer.`,
+        `Video prompt must be ${MAX_MOTION_PROMPT_CHARS.toLocaleString()} characters or fewer.`,
       );
       return;
     }
@@ -194,15 +202,18 @@ export function VideoAnimatorView({
     const snapshotAspectRatio = aspectRatio;
     const snapshotDuration = duration;
     const snapshotResolution = resolution;
+    const snapshotDirectionId = motionDirectionId;
+    const finalComposedPrompt = composeVideoPrompt(trimmedPrompt, snapshotDirectionId);
 
     try {
       const startRes = await fetch('/api/video/animate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          imageBase64: snapshotPhoto.base64,
-          mimeType: snapshotPhoto.mimeType,
+          imageBase64: snapshotPhoto?.base64,
+          mimeType: snapshotPhoto?.mimeType,
           prompt: trimmedPrompt,
+          motionDirectionId: snapshotDirectionId,
           aspectRatio: snapshotAspectRatio,
           duration: snapshotDuration,
           resolution: snapshotResolution,
@@ -243,12 +254,12 @@ export function VideoAnimatorView({
             const created: GeneratedVideoItem = {
               id: `video-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
               jobId,
-              prompt: trimmedPrompt,
+              prompt: finalComposedPrompt || trimmedPrompt,
               aspectRatio: pollData.aspectRatio || snapshotAspectRatio,
               duration: pollData.duration || snapshotDuration,
               resolution: pollData.resolution || snapshotResolution,
-              sourceImageName: snapshotPhoto.name,
-              sourceImageDataUrl: snapshotPhoto.dataUrl,
+              sourceImageName: snapshotPhoto?.name || 'text-prompt',
+              sourceImageDataUrl: snapshotPhoto?.dataUrl || '',
               videoUrl: pollData.videoUrl,
               downloadUrl: pollData.downloadUrl || `${pollData.videoUrl}?download=1`,
               mimeType: pollData.mimeType || 'video/mp4',
@@ -286,7 +297,7 @@ export function VideoAnimatorView({
       }, 1500);
     } catch (err) {
       stopPolling();
-      setErrorMessage(err instanceof Error ? err.message : 'Unable to animate image right now.');
+      setErrorMessage(err instanceof Error ? err.message : 'Unable to generate video right now.');
       setIsGenerating(false);
     }
   };
@@ -307,27 +318,211 @@ export function VideoAnimatorView({
         className="hidden"
       />
 
-      <div className="grid grid-cols-1 lg:grid-cols-[412px_minmax(0,1fr)] gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-[448px_minmax(0,1fr)] gap-6 items-start">
         {/* Left Control Column */}
         <section
-          aria-label="Image-to-video animation controls"
+          aria-label="Video prompt, aspect ratio, and viral motion direction controls"
           className="bg-white border border-slate-200 rounded-xl overflow-hidden"
         >
           <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <Film className="w-4 h-4 text-blue-700 shrink-0" aria-hidden="true" />
-              <h1 className="text-sm font-semibold text-slate-900">Animate Image to Video</h1>
+              <h1 className="text-sm font-semibold text-slate-900">Educational Animation</h1>
             </div>
             <span className="text-[11px] font-mono text-slate-500">
               {aspectRatio === '16:9' ? '16:9 Landscape' : '9:16 Portrait'}
             </span>
           </div>
 
-          <div className="p-4 sm:p-5 space-y-5">
-            {/* Step 1: Photo Upload */}
+          <div className="p-4 space-y-4">
+            {/* Step 1: User Video Prompt */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="video-prompt-input"
+                  className="text-xs font-semibold text-slate-700"
+                >
+                  Video Prompt
+                </label>
+                <div className="flex items-center gap-2.5">
+                  <span className="text-[11px] font-mono tabular-nums text-slate-500">
+                    {prompt.length} / {MAX_MOTION_PROMPT_CHARS}
+                  </span>
+                  {prompt.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={isGenerating}
+                      onClick={() => {
+                        setPrompt('');
+                        setErrorMessage(null);
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-slate-800 disabled:opacity-50"
+                    >
+                      <Eraser className="w-3 h-3" aria-hidden="true" />
+                      <span>Clear</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+              <textarea
+                id="video-prompt-input"
+                data-testid="video-prompt-input"
+                rows={3}
+                value={prompt}
+                disabled={isGenerating}
+                onChange={(e) => {
+                  setPrompt(e.target.value);
+                  if (errorMessage) setErrorMessage(null);
+                }}
+                placeholder="Write your video prompt in Khmer or English (e.g., Crispy Cambodian street food sizzling in a glowing wok at a night market, steam rising in golden light...)"
+                className="w-full p-2.5 text-sm leading-relaxed font-khmer text-slate-900 placeholder:text-slate-400 bg-slate-50/60 border border-slate-200 rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700 focus:bg-white transition-colors"
+              />
+
+              {/* Quick Viral Prompt Starters */}
+              <div className="space-y-1.5">
+                <span className="block text-[11px] font-medium text-slate-500">
+                  Quick viral prompt ideas:
+                </span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {MOTION_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      disabled={isGenerating}
+                      onClick={() => {
+                        setPrompt(preset.prompt);
+                        if (preset.motionDirectionId) {
+                          setMotionDirectionId(preset.motionDirectionId);
+                        }
+                        if (preset.recommendedAspect && !photo) {
+                          setAspectRatio(preset.recommendedAspect);
+                        }
+                        if (errorMessage) setErrorMessage(null);
+                      }}
+                      className="px-2.5 py-1.5 text-[11px] font-medium text-left text-slate-700 bg-slate-100 hover:bg-slate-200/80 disabled:opacity-50 rounded-md transition-colors truncate"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Step 2: Video Aspect Ratio Selector */}
+            <div className="space-y-2">
+              <span className="block text-xs font-semibold text-slate-700">
+                Video Aspect Ratio
+              </span>
+              <div
+                role="radiogroup"
+                aria-label="Video aspect ratio"
+                className="grid grid-cols-2 gap-2.5"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={aspectRatio === '9:16'}
+                  disabled={isGenerating}
+                  onClick={() => setAspectRatio('9:16')}
+                  className={`flex items-center gap-3 p-3 rounded-xl border text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
+                    aspectRatio === '9:16'
+                      ? 'border-blue-700 bg-blue-50/70 text-blue-950'
+                      : 'border-slate-200 bg-white hover:border-slate-300 text-slate-700'
+                  }`}
+                >
+                  <RectangleVertical
+                    className={`w-5 h-5 shrink-0 ${
+                      aspectRatio === '9:16' ? 'text-blue-700' : 'text-slate-400'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold">9:16 Portrait</div>
+                    <div className="text-[11px] text-slate-500">TikTok, Reels &amp; Shorts</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={aspectRatio === '16:9'}
+                  disabled={isGenerating}
+                  onClick={() => setAspectRatio('16:9')}
+                  className={`flex items-center gap-3 p-3 rounded-xl border text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
+                    aspectRatio === '16:9'
+                      ? 'border-blue-700 bg-blue-50/70 text-blue-950'
+                      : 'border-slate-200 bg-white hover:border-slate-300 text-slate-700'
+                  }`}
+                >
+                  <RectangleHorizontal
+                    className={`w-5 h-5 shrink-0 ${
+                      aspectRatio === '16:9' ? 'text-blue-700' : 'text-slate-400'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold">16:9 Landscape</div>
+                    <div className="text-[11px] text-slate-500">YouTube &amp; widescreen</div>
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            {/* Step 3: Motion Direction — Viral Video Type */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                  <Flame className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
+                  <span>Motion Direction (Viral Video Type)</span>
+                </span>
+                <span className="text-[11px] font-medium text-blue-700 truncate max-w-[155px]">
+                  {selectedDirection.label}
+                </span>
+              </div>
+
+              <div
+                role="radiogroup"
+                aria-label="Viral video motion direction"
+                className="grid grid-cols-2 gap-1.5"
+              >
+                {VIRAL_MOTION_DIRECTIONS.map((dir) => {
+                  const isSelected = motionDirectionId === dir.id;
+                  return (
+                    <button
+                      key={dir.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={isSelected}
+                      disabled={isGenerating}
+                      onClick={() => {
+                        setMotionDirectionId(dir.id);
+                        if (errorMessage) setErrorMessage(null);
+                      }}
+                      className={`px-2.5 py-2 rounded-lg border text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
+                        isSelected
+                          ? 'border-blue-700 bg-blue-50/70 text-blue-950'
+                          : 'border-slate-200 bg-white hover:border-slate-300 text-slate-800'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold leading-tight truncate">
+                        {dir.label}
+                      </div>
+                      <div className="text-[10.5px] text-slate-500 leading-tight mt-0.5 truncate">
+                        {dir.subtitle}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Step 4: Optional Source Photo */}
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-700">Source Photo</span>
+                <span className="text-xs font-semibold text-slate-700">
+                  Starting Photo{' '}
+                  <span className="font-normal text-slate-500">(Optional)</span>
+                </span>
                 {photo && (
                   <div className="flex items-center gap-2">
                     <button
@@ -362,29 +557,28 @@ export function VideoAnimatorView({
                   }}
                   onDragLeave={() => setIsDragging(false)}
                   onDrop={handleDrop}
-                  className={`rounded-xl border-2 border-dashed p-5 text-center transition-colors ${
+                  className={`rounded-xl border border-dashed px-4 py-3.5 flex items-center justify-between gap-3 transition-colors ${
                     isDragging
                       ? 'border-blue-600 bg-blue-50/70'
                       : 'border-slate-200 bg-slate-50/70 hover:border-slate-300'
                   }`}
                 >
-                  <ImagePlus
-                    className="w-7 h-7 text-slate-400 mx-auto mb-2.5"
-                    aria-hidden="true"
-                  />
-                  <p className="text-sm font-medium text-slate-800">
-                    Drop a photo here or browse
-                  </p>
-                  <p className="text-xs text-slate-500 mt-1">
-                    PNG, JPG, or WebP up to 12 MB
-                  </p>
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-slate-800">
+                      Attach a starting frame or generate from prompt only
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      PNG, JPG, or WebP up to 12 MB
+                    </p>
+                  </div>
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="mt-3.5 inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+                    disabled={isGenerating}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
                   >
                     <ImagePlus className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
-                    <span>Upload Photo</span>
+                    <span>Add Photo</span>
                   </button>
                 </div>
               ) : (
@@ -402,7 +596,7 @@ export function VideoAnimatorView({
                   <img
                     src={photo.dataUrl}
                     alt={`Uploaded photo ${photo.name}`}
-                    className="w-16 h-16 rounded-lg object-cover border border-slate-200 shrink-0 bg-white"
+                    className="w-14 h-14 rounded-lg object-cover border border-slate-200 shrink-0 bg-white"
                   />
                   <div className="min-w-0 flex-1">
                     <p className="text-xs font-semibold text-slate-900 truncate">{photo.name}</p>
@@ -410,118 +604,20 @@ export function VideoAnimatorView({
                       {photo.width} × {photo.height}px · {formatFileSize(photo.sizeBytes)}
                     </p>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      Ready as starting frame
+                      Animating from starting frame
                     </p>
                   </div>
                 </div>
               )}
             </div>
 
-            {/* Step 2: Aspect Ratio Selector (16:9 Landscape / 9:16 Portrait) */}
-            <div className="space-y-2">
-              <span className="block text-xs font-semibold text-slate-700">
-                Video Aspect Ratio
-              </span>
-              <div
-                role="radiogroup"
-                aria-label="Video aspect ratio"
-                className="grid grid-cols-2 gap-2.5"
-              >
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={aspectRatio === '16:9'}
-                  disabled={isGenerating}
-                  onClick={() => setAspectRatio('16:9')}
-                  className={`flex items-center gap-3 p-3 rounded-xl border text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
-                    aspectRatio === '16:9'
-                      ? 'border-blue-700 bg-blue-50/70 text-blue-950'
-                      : 'border-slate-200 bg-white hover:border-slate-300 text-slate-700'
-                  }`}
-                >
-                  <RectangleHorizontal
-                    className={`w-5 h-5 shrink-0 ${
-                      aspectRatio === '16:9' ? 'text-blue-700' : 'text-slate-400'
-                    }`}
-                    aria-hidden="true"
-                  />
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold">16:9 Landscape</div>
-                    <div className="text-[11px] text-slate-500">YouTube &amp; widescreen</div>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={aspectRatio === '9:16'}
-                  disabled={isGenerating}
-                  onClick={() => setAspectRatio('9:16')}
-                  className={`flex items-center gap-3 p-3 rounded-xl border text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
-                    aspectRatio === '9:16'
-                      ? 'border-blue-700 bg-blue-50/70 text-blue-950'
-                      : 'border-slate-200 bg-white hover:border-slate-300 text-slate-700'
-                  }`}
-                >
-                  <RectangleVertical
-                    className={`w-5 h-5 shrink-0 ${
-                      aspectRatio === '9:16' ? 'text-blue-700' : 'text-slate-400'
-                    }`}
-                    aria-hidden="true"
-                  />
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold">9:16 Portrait</div>
-                    <div className="text-[11px] text-slate-500">Reels, Shorts &amp; TikTok</div>
-                  </div>
-                </button>
-              </div>
-            </div>
-
-            {/* Step 3: Motion Prompt */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <label htmlFor="motion-prompt-input" className="text-xs font-semibold text-slate-700">
-                  Motion Direction
-                </label>
-                <span className="text-[11px] font-mono tabular-nums text-slate-500">
-                  {prompt.length} / {MAX_MOTION_PROMPT_CHARS}
-                </span>
-              </div>
-              <textarea
-                id="motion-prompt-input"
-                rows={4}
-                value={prompt}
-                disabled={isGenerating}
-                onChange={(e) => {
-                  setPrompt(e.target.value);
-                  if (errorMessage) setErrorMessage(null);
-                }}
-                placeholder="Describe the camera movement, lighting shift, and natural motion in your scene..."
-                className="w-full p-3 text-sm leading-relaxed font-khmer text-slate-900 placeholder:text-slate-400 bg-slate-50/60 border border-slate-200 rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700 focus:bg-white transition-colors"
-              />
-
-              <div className="grid grid-cols-2 gap-1.5 pt-0.5">
-                {MOTION_PRESETS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    disabled={isGenerating}
-                    onClick={() => {
-                      setPrompt(preset.prompt);
-                      if (errorMessage) setErrorMessage(null);
-                    }}
-                    className="px-2.5 py-1.5 text-[11px] font-medium text-left text-slate-700 bg-slate-100 hover:bg-slate-200/80 disabled:opacity-50 rounded-md transition-colors truncate"
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Step 4: Clip Length & Resolution */}
+            {/* Step 5: Clip Length & Resolution */}
             <div className="grid grid-cols-2 gap-3 pt-1">
               <div className="space-y-1.5">
-                <label htmlFor="video-duration-select" className="block text-xs font-semibold text-slate-700">
+                <label
+                  htmlFor="video-duration-select"
+                  className="block text-xs font-semibold text-slate-700"
+                >
                   Clip Duration
                 </label>
                 <select
@@ -540,7 +636,10 @@ export function VideoAnimatorView({
               </div>
 
               <div className="space-y-1.5">
-                <label htmlFor="video-resolution-select" className="block text-xs font-semibold text-slate-700">
+                <label
+                  htmlFor="video-resolution-select"
+                  className="block text-xs font-semibold text-slate-700"
+                >
                   Resolution
                 </label>
                 <select
@@ -566,7 +665,10 @@ export function VideoAnimatorView({
                 className="flex items-start justify-between gap-2.5 px-3.5 py-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800"
               >
                 <div className="flex items-start gap-2 min-w-0">
-                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" aria-hidden="true" />
+                  <AlertCircle
+                    className="w-4 h-4 text-red-600 shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
                   <p className="leading-relaxed">{errorMessage}</p>
                 </div>
                 <button
@@ -596,7 +698,7 @@ export function VideoAnimatorView({
                 ) : (
                   <>
                     <Film className="w-4 h-4" aria-hidden="true" />
-                    <span>Animate Image</span>
+                    <span>{photo ? 'Animate Photo to Video' : 'Generate Viral Video'}</span>
                   </>
                 )}
               </button>
@@ -605,7 +707,7 @@ export function VideoAnimatorView({
         </section>
 
         {/* Right Preview & Output Stage */}
-        <div className="space-y-5 min-w-0">
+        <div className="space-y-5 min-w-0 lg:sticky lg:top-20">
           <section
             aria-label="Video preview stage"
             className="bg-white border border-slate-200 rounded-xl overflow-hidden"
@@ -620,26 +722,28 @@ export function VideoAnimatorView({
                       ? 'Generated Video Output'
                       : photo
                         ? `Frame Preview (${aspectRatio})`
-                        : 'Video Stage'}
+                        : `Video Stage (${aspectRatio})`}
                 </h2>
                 <p className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
                   {activeVideo && !showOriginalPhoto && !isGenerating
                     ? `${activeVideo.aspectRatio} · ${activeVideo.duration} · ${activeVideo.resolution} · ${formatFileSize(activeVideo.sizeBytes)}`
-                    : `${aspectRatio === '16:9' ? '16:9 Landscape' : '9:16 Portrait'} · ${duration} · ${resolution}`}
+                    : `${aspectRatio === '16:9' ? '16:9 Landscape' : '9:16 Portrait'} · ${selectedDirection.label} · ${duration} · ${resolution}`}
                 </p>
               </div>
 
               <div className="flex items-center gap-2">
                 {activeVideo && !isGenerating && (
                   <>
-                    <button
-                      type="button"
-                      onClick={() => setShowOriginalPhoto((prev) => !prev)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200/80 rounded-lg transition-colors whitespace-nowrap"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>{showOriginalPhoto ? 'Show Video' : 'Compare Photo'}</span>
-                    </button>
+                    {activeVideo.sourceImageDataUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setShowOriginalPhoto((prev) => !prev)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200/80 rounded-lg transition-colors whitespace-nowrap"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{showOriginalPhoto ? 'Show Video' : 'Compare Photo'}</span>
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -672,7 +776,7 @@ export function VideoAnimatorView({
             </div>
 
             {/* Viewport Container */}
-            <div className="p-5 sm:p-6 bg-slate-950/95 flex items-center justify-center min-h-[380px] sm:min-h-[460px]">
+            <div className="p-5 sm:p-6 bg-slate-950/95 flex items-center justify-center min-h-[380px] sm:min-h-[480px]">
               <div
                 data-testid="video-stage-frame"
                 data-aspect-ratio={displayAspectRatio}
@@ -708,7 +812,7 @@ export function VideoAnimatorView({
                           aria-hidden="true"
                         />
                         <p className="text-sm font-semibold text-white">
-                          Animating photo into {aspectRatio} video...
+                          Rendering {selectedDirection.label} ({aspectRatio})...
                         </p>
                         <p className="text-xs text-slate-300 font-mono tabular-nums mt-1">
                           Elapsed {formatElapsedSeconds(elapsedSeconds)} · typically 45–120s
@@ -723,23 +827,43 @@ export function VideoAnimatorView({
                       </div>
                     )}
                   </>
+                ) : isGenerating ? (
+                  <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-slate-900">
+                    <Loader2
+                      className="w-9 h-9 text-blue-400 animate-spin mb-3"
+                      aria-hidden="true"
+                    />
+                    <p className="text-sm font-semibold text-white">
+                      Generating {selectedDirection.label} ({aspectRatio})...
+                    </p>
+                    <p className="text-xs text-slate-300 font-mono tabular-nums mt-1">
+                      Elapsed {formatElapsedSeconds(elapsedSeconds)} · typically 45–120s
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleCancelGeneration}
+                      className="mt-4 px-3.5 py-1.5 text-xs font-medium text-slate-200 hover:text-white bg-slate-800/90 hover:bg-slate-700 border border-slate-700 rounded-lg transition-colors"
+                    >
+                      Cancel
+                    </button>
+                  </div>
                 ) : (
                   <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center">
-                    <Film className="w-10 h-10 text-slate-600 mb-3" aria-hidden="true" />
-                    <p className="text-sm font-medium text-slate-200">
-                      Upload a photo to preview your {aspectRatio} frame
+                    <Film className="w-10 h-10 text-slate-500 mb-3" aria-hidden="true" />
+                    <p className="text-sm font-medium text-slate-100">
+                      {selectedDirection.label} · {aspectRatio}
                     </p>
-                    <p className="text-xs text-slate-400 max-w-sm mt-1.5 leading-relaxed">
-                      Choose 16:9 Landscape for widescreen video or 9:16 Portrait for vertical clips,
-                      then describe the motion to animate your image.
+                    <p className="text-xs text-slate-400 max-w-xs mt-1.5 leading-relaxed">
+                      Enter your video prompt on the left and click Generate Viral Video, or attach
+                      an optional photo as your starting frame.
                     </p>
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
-                      className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-600 rounded-lg transition-colors"
+                      className="mt-4 inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-100 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg transition-colors"
                     >
                       <ImagePlus className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Select Photo</span>
+                      <span>Add Starting Photo (Optional)</span>
                     </button>
                   </div>
                 )}
@@ -791,11 +915,17 @@ export function VideoAnimatorView({
                         }}
                         className="flex items-center gap-3 min-w-0 flex-1 text-left"
                       >
-                        <img
-                          src={item.sourceImageDataUrl}
-                          alt={`Thumbnail for ${item.sourceImageName}`}
-                          className="w-12 h-12 rounded-lg object-cover border border-slate-200 shrink-0"
-                        />
+                        {item.sourceImageDataUrl ? (
+                          <img
+                            src={item.sourceImageDataUrl}
+                            alt={`Thumbnail for ${item.sourceImageName}`}
+                            className="w-12 h-12 rounded-lg object-cover border border-slate-200 shrink-0"
+                          />
+                        ) : (
+                          <div className="w-12 h-12 rounded-lg bg-slate-900 text-slate-300 border border-slate-200 flex items-center justify-center shrink-0">
+                            <Film className="w-5 h-5" aria-hidden="true" />
+                          </div>
+                        )}
                         <div className="min-w-0">
                           <p className="text-xs font-semibold text-slate-900 truncate font-khmer">
                             {item.prompt}

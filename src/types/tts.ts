@@ -7,10 +7,9 @@ export type SynthesisMode = 'single' | 'dialogue';
 export type VoiceCategory =
   | 'all'
   | 'khmer'
-  | 'news'
-  | 'narration'
-  | 'conversational'
-  | 'storytelling'
+  | 'female'
+  | 'male'
+  | 'bilingual'
   | 'english';
 
 export type PrebuiltVoiceName = 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
@@ -34,7 +33,8 @@ export interface VoiceProfile {
   role: string;
   category: Exclude<VoiceCategory, 'all'>[];
   prebuiltVoice: PrebuiltVoiceName;
-  stylePrompt: string;
+  voiceIdentityPrompt: string;
+  supportedStyles: DeliveryStyleId[];
   description: string;
   sampleText: string;
   accentNote: string;
@@ -81,6 +81,7 @@ export interface GeneratedClip {
   voiceBId?: string;
   voiceBName?: string;
   deliveryStyle: DeliveryStyleId;
+  deliveryStyleB?: DeliveryStyleId;
   customDirection: string;
   speed: number;
   pitchSemitones: number;
@@ -99,6 +100,7 @@ export interface SynthesizeRequestPayload {
   voiceId: string;
   voiceBId?: string;
   deliveryStyle: DeliveryStyleId;
+  deliveryStyleB?: DeliveryStyleId;
   customDirection?: string;
   speed: number;
   pitchSemitones: number;
@@ -113,4 +115,4 @@ export interface SynthesizeResponsePayload {
   model: string;
 }
 
-export type WorkspaceTab = 'studio' | 'video' | 'voices' | 'library' | 'formats';
+export type WorkspaceTab = 'books' | 'studio' | 'voices' | 'library' | 'animation' | 'formats';

@@ -1,15 +1,27 @@
-import { useEffect, useRef, useState } from 'react';
-import { AudioLibraryView } from './components/AudioLibraryView';
-import { FormatGuideView } from './components/FormatGuideView';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { KidsBookStudioView } from './components/KidsBookStudioView';
 import { StudioWorkspace } from './components/StudioWorkspace';
 import { TopBar } from './components/TopBar';
-import { VideoAnimatorView } from './components/VideoAnimatorView';
-import { VoiceCatalogView } from './components/VoiceCatalogView';
+
+const AudioLibraryView = lazy(() =>
+  import('./components/AudioLibraryView').then((m) => ({ default: m.AudioLibraryView })),
+);
+const FormatGuideView = lazy(() =>
+  import('./components/FormatGuideView').then((m) => ({ default: m.FormatGuideView })),
+);
+const VideoAnimatorView = lazy(() =>
+  import('./components/VideoAnimatorView').then((m) => ({ default: m.VideoAnimatorView })),
+);
+const VoiceCatalogView = lazy(() =>
+  import('./components/VoiceCatalogView').then((m) => ({ default: m.VoiceCatalogView })),
+);
+import { createStarterBookProject } from './data/bookTemplates';
 import {
   SAMPLE_SCRIPTS,
   VOICE_PROFILES,
   getVoiceById,
 } from './data/voices';
+import type { BookProject } from './types/book';
 import type {
   AudioFormat,
   AudioQuality,
@@ -23,6 +35,11 @@ import type {
 import type { GeneratedVideoItem } from './types/video';
 import { useAuth } from './context/AuthContext';
 import { base64ToBlob, buildDownloadFilename } from './utils/audioUtils';
+import {
+  deleteBookProjectFromStorage,
+  loadSavedBookProjects,
+  saveBookProjectToStorage,
+} from './utils/bookStorage';
 import {
   clearAllSavedClips,
   deleteClipFromStorage,
@@ -38,6 +55,20 @@ import {
   saveAccountVideoRecord,
   syncAccountProfile,
 } from './utils/cloudApi';
+import { formatFriendlySyncError } from './utils/firestoreErrors';
+import {
+  clearFirestoreClips,
+  deleteFirestoreBookProject,
+  deleteFirestoreClip,
+  deleteFirestoreVideoRecord,
+  saveFirestoreBookProject,
+  saveFirestoreClip,
+  saveFirestoreStudioPreferences,
+  saveFirestoreVideoRecord,
+  subscribeToFirestoreBookProjects,
+  subscribeToFirestoreClips,
+  upsertFirestoreUserProfile,
+} from './utils/firestoreStore';
 
 const INITIAL_SAMPLE = SAMPLE_SCRIPTS[0];
 
@@ -53,13 +84,18 @@ export default function App() {
     getIdToken,
   } = useAuth();
 
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('studio');
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('books');
+  const [bookProjects, setBookProjects] = useState<BookProject[]>(() => [
+    createStarterBookProject(),
+  ]);
+  const [activeBookId, setActiveBookId] = useState<string>('book-starter-golden-rabbit');
   const [mode, setMode] = useState<SynthesisMode>('single');
   const [title, setTitle] = useState<string>(INITIAL_SAMPLE.title);
   const [scriptText, setScriptText] = useState<string>(INITIAL_SAMPLE.text);
   const [selectedVoiceId, setSelectedVoiceId] = useState<string>(INITIAL_SAMPLE.recommendedVoiceId);
   const [selectedVoiceBId, setSelectedVoiceBId] = useState<string>('vichea-podcast');
   const [deliveryStyle, setDeliveryStyle] = useState<DeliveryStyleId>(INITIAL_SAMPLE.recommendedStyle);
+  const [deliveryStyleB, setDeliveryStyleB] = useState<DeliveryStyleId>(INITIAL_SAMPLE.recommendedStyle);
   const [customDirection, setCustomDirection] = useState<string>('');
   const [speed, setSpeed] = useState<number>(1.0);
   const [pitchSemitones, setPitchSemitones] = useState<number>(0);
@@ -98,43 +134,212 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [retryCooldownSeconds]);
 
+  const hydratedPrefsRef = useRef<boolean>(false);
+  const bookEditSeqRef = useRef<Map<string, number>>(new Map());
+  const bookSavedSeqRef = useRef<Map<string, number>>(new Map());
+  const audioBufferByIdRef = useRef<Map<string, string>>(new Map());
+  const latestPrefsRef = useRef({
+    defaultVoiceId: selectedVoiceId,
+    defaultFormat: selectedFormat,
+    defaultQuality: selectedQuality,
+    defaultSpeed: speed,
+    defaultPitchSemitones: pitchSemitones,
+    defaultNormalize: normalize,
+  });
+  latestPrefsRef.current = {
+    defaultVoiceId: selectedVoiceId,
+    defaultFormat: selectedFormat,
+    defaultQuality: selectedQuality,
+    defaultSpeed: speed,
+    defaultPitchSemitones: pitchSemitones,
+    defaultNormalize: normalize,
+  };
+
   useEffect(() => {
     if (authLoading) return;
     let active = true;
+    let unsubscribeClips: (() => void) | null = null;
+    let unsubscribeBooks: (() => void) | null = null;
+    hydratedPrefsRef.current = false;
 
-    const loadClips = async () => {
-      if (user) {
-        try {
-          const token = await getIdToken();
-          if (!token || !active) return;
-          await syncAccountProfile(token);
-          const accountClips = await fetchAccountClips(token);
-          if (!active) return;
-          setClips(accountClips);
-          setActiveClipId(accountClips[0]?.id ?? null);
-          return;
-        } catch (err) {
-          if (!active) return;
-          setErrorMessage(
-            err instanceof Error
-              ? err.message
-              : 'Could not load your saved audio library right now.',
-          );
+    const loadUserWorkspace = async () => {
+      const [localSaved, localBooks] = await Promise.all([
+        loadSavedClips(),
+        loadSavedBookProjects(),
+      ]);
+      for (const localClip of localSaved) {
+        if (localClip.wavBase64) {
+          audioBufferByIdRef.current.set(localClip.id, localClip.wavBase64);
         }
       }
 
-      const localSaved = await loadSavedClips();
+      if (active && localBooks.length > 0) {
+        setBookProjects(localBooks);
+        setActiveBookId((prev) =>
+          localBooks.some((b) => b.id === prev) ? prev : localBooks[0].id,
+        );
+      }
+
+      if (user) {
+        // 1. Hydrate user profile & saved studio preferences from Firestore
+        try {
+          const restoredPrefs = await upsertFirestoreUserProfile(user, latestPrefsRef.current);
+          if (active) {
+            setSelectedVoiceId(restoredPrefs.defaultVoiceId);
+            setSelectedFormat(restoredPrefs.defaultFormat);
+            setSelectedQuality(restoredPrefs.defaultQuality);
+            setSpeed(restoredPrefs.defaultSpeed);
+            setPitchSemitones(restoredPrefs.defaultPitchSemitones);
+            setNormalize(restoredPrefs.defaultNormalize);
+            hydratedPrefsRef.current = true;
+          }
+        } catch (err) {
+          if (active) {
+            setErrorMessage(formatFriendlySyncError(err));
+          }
+        }
+
+        // 2. Hydrate full audio buffers from Cloud SQL when available
+        let sqlClips: GeneratedClip[] = [];
+        try {
+          const token = await getIdToken();
+          if (token && active) {
+            await syncAccountProfile(token);
+            sqlClips = await fetchAccountClips(token);
+            for (const clip of sqlClips) {
+              if (clip.wavBase64) {
+                audioBufferByIdRef.current.set(clip.id, clip.wavBase64);
+              }
+            }
+          }
+        } catch {
+          // Firestore remains primary live sync if SQL audio buffer fetch is unavailable
+        }
+
+        if (!active) return;
+
+        // 3. Subscribe to real-time Firestore clips subcollection
+        unsubscribeClips = subscribeToFirestoreClips(
+          user.uid,
+          (firestoreClips) => {
+            if (!active) return;
+            const mergedById = new Map<string, GeneratedClip>();
+            for (const fClip of firestoreClips) {
+              const cachedWav = audioBufferByIdRef.current.get(fClip.id) || '';
+              mergedById.set(fClip.id, {
+                ...fClip,
+                wavBase64: cachedWav,
+              });
+            }
+            for (const sClip of sqlClips) {
+              if (!mergedById.has(sClip.id)) {
+                mergedById.set(sClip.id, sClip);
+              }
+            }
+            const merged = Array.from(mergedById.values()).sort(
+              (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+            );
+            setClips(merged);
+            setActiveClipId((prev) => {
+              if (prev && merged.some((c) => c.id === prev)) return prev;
+              return merged[0]?.id ?? null;
+            });
+          },
+          (err) => {
+            if (active) {
+              setErrorMessage(formatFriendlySyncError(err));
+            }
+          },
+        );
+
+        // 4. Subscribe to real-time Firestore Kids' Book projects
+        unsubscribeBooks = subscribeToFirestoreBookProjects(
+          user.uid,
+          (firestoreBooks) => {
+            if (!active || firestoreBooks.length === 0) return;
+            setBookProjects((prevLocal) => {
+              const localById = new Map(prevLocal.map((p) => [p.id, p]));
+              const mergedMap = new Map<string, BookProject>();
+              for (const fb of firestoreBooks) {
+                const localMatch = localById.get(fb.id);
+                const localEditSeq = bookEditSeqRef.current.get(fb.id) ?? 0;
+                const lastSavedSeq = bookSavedSeqRef.current.get(fb.id) ?? 0;
+                if (localMatch && localEditSeq > lastSavedSeq) {
+                  mergedMap.set(fb.id, localMatch);
+                  continue;
+                }
+                // Preserve any large locally uploaded raster images that Firestore omitted
+                // unless the user explicitly removed the illustration (source === 'none')
+                const mergedPages = fb.pages.map((page) => {
+                  if (page.illustrationDataUrl || page.illustrationSource === 'none') return page;
+                  const localPage = localMatch?.pages.find((lp) => lp.id === page.id);
+                  return localPage?.illustrationDataUrl
+                    ? { ...page, illustrationDataUrl: localPage.illustrationDataUrl }
+                    : page;
+                });
+                mergedMap.set(fb.id, { ...fb, pages: mergedPages });
+              }
+              for (const loc of prevLocal) {
+                if (!mergedMap.has(loc.id)) {
+                  mergedMap.set(loc.id, loc);
+                }
+              }
+              return Array.from(mergedMap.values()).sort(
+                (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+              );
+            });
+          },
+          () => {
+            // Keep local book projects usable if cloud sync temporarily fails
+          },
+        );
+        return;
+      }
+
       if (!active) return;
       setClips(localSaved);
       setActiveClipId(localSaved[0]?.id ?? null);
     };
 
-    void loadClips();
+    void loadUserWorkspace();
 
     return () => {
       active = false;
+      if (unsubscribeClips) {
+        unsubscribeClips();
+      }
+      if (unsubscribeBooks) {
+        unsubscribeBooks();
+      }
     };
   }, [user, authLoading, getIdToken]);
+
+  // Persist default studio preferences to Firestore when signed in
+  useEffect(() => {
+    if (!user || authLoading || !hydratedPrefsRef.current) return;
+    const timer = window.setTimeout(() => {
+      void saveFirestoreStudioPreferences(user.uid, {
+        defaultVoiceId: selectedVoiceId,
+        defaultFormat: selectedFormat,
+        defaultQuality: selectedQuality,
+        defaultSpeed: speed,
+        defaultPitchSemitones: pitchSemitones,
+        defaultNormalize: normalize,
+      }).catch(() => {
+        // Non-blocking preference sync
+      });
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [
+    user,
+    authLoading,
+    selectedVoiceId,
+    selectedFormat,
+    selectedQuality,
+    speed,
+    pitchSemitones,
+    normalize,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -181,7 +386,10 @@ export default function App() {
     await audio.play();
   };
 
-  const handlePreviewVoice = async (voiceId: string) => {
+  const handlePreviewVoice = async (voiceId: string, styleOverride?: DeliveryStyleId) => {
+    const activeStyle = styleOverride ?? deliveryStyle;
+    const cacheKey = `${voiceId}:${activeStyle}`;
+
     if (previewingVoiceId === voiceId) {
       stopPreviewAudio();
       return;
@@ -191,7 +399,7 @@ export default function App() {
     setErrorMessage(null);
     setRetryCooldownSeconds(null);
 
-    const cachedWav = previewCacheRef.current.get(voiceId);
+    const cachedWav = previewCacheRef.current.get(cacheKey);
     if (cachedWav) {
       setPreviewingVoiceId(voiceId);
       try {
@@ -208,7 +416,7 @@ export default function App() {
       const res = await fetch('/api/tts/preview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ voiceId }),
+        body: JSON.stringify({ voiceId, deliveryStyle: activeStyle }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -217,7 +425,7 @@ export default function App() {
         }
         throw new Error(data?.error || 'Could not audition this voice.');
       }
-      previewCacheRef.current.set(voiceId, data.wavBase64);
+      previewCacheRef.current.set(cacheKey, data.wavBase64);
       setPreviewingVoiceId(voiceId);
       await playBase64Audio(data.wavBase64, () => setPreviewingVoiceId(null));
     } catch (err) {
@@ -231,6 +439,10 @@ export default function App() {
   };
 
   const handleTogglePlayLibraryClip = async (clip: GeneratedClip) => {
+    if (!clip.wavBase64) {
+      handleLoadClipIntoStudio(clip);
+      return;
+    }
     if (playingLibraryClipId === clip.id) {
       stopPreviewAudio();
       return;
@@ -272,6 +484,7 @@ export default function App() {
           voiceId: selectedVoiceId,
           voiceBId: mode === 'dialogue' ? selectedVoiceBId : undefined,
           deliveryStyle,
+          deliveryStyleB: mode === 'dialogue' ? deliveryStyleB : undefined,
           customDirection: customDirection.trim(),
           speed,
           pitchSemitones,
@@ -310,6 +523,7 @@ export default function App() {
         voiceBId: voiceB?.id,
         voiceBName: voiceB?.name,
         deliveryStyle,
+        deliveryStyleB: mode === 'dialogue' ? deliveryStyleB : undefined,
         customDirection: customDirection.trim(),
         speed,
         pitchSemitones,
@@ -322,23 +536,24 @@ export default function App() {
         createdAt: new Date().toISOString(),
       };
 
-      setClips((prev) => [newClip, ...prev]);
+      audioBufferByIdRef.current.set(newClip.id, newClip.wavBase64);
+      setClips((prev) => [newClip, ...prev.filter((c) => c.id !== newClip.id)]);
       setActiveClipId(newClip.id);
+      await saveClipToStorage(newClip);
       if (user) {
+        try {
+          await saveFirestoreClip(user.uid, newClip);
+        } catch (saveErr) {
+          setErrorMessage(formatFriendlySyncError(saveErr));
+        }
         try {
           const token = await getIdToken();
           if (token) {
             await saveAccountClip(token, newClip);
           }
-        } catch (saveErr) {
-          setErrorMessage(
-            saveErr instanceof Error
-              ? saveErr.message
-              : 'Audio generated, but saving to your account failed.',
-          );
+        } catch {
+          // Non-blocking secondary binary backup
         }
-      } else {
-        await saveClipToStorage(newClip);
       }
     } catch (err) {
       setErrorMessage(
@@ -354,6 +569,12 @@ export default function App() {
     format: AudioFormat,
     quality: AudioQuality,
   ) => {
+    if (!clip.wavBase64) {
+      setErrorMessage(
+        'Audio recording is not cached on this device yet. Open the clip in Studio and click Generate Audio to recreate the downloadable file.',
+      );
+      return;
+    }
     setDownloadingFormat(format);
     setErrorMessage(null);
     try {
@@ -400,6 +621,7 @@ export default function App() {
       setSelectedVoiceBId(sample.recommendedVoiceBId);
     }
     setDeliveryStyle(sample.recommendedStyle);
+    setDeliveryStyleB(sample.recommendedStyle);
     setErrorMessage(null);
   };
 
@@ -425,6 +647,7 @@ export default function App() {
     setSelectedVoiceId(clip.voiceId);
     if (clip.voiceBId) setSelectedVoiceBId(clip.voiceBId);
     setDeliveryStyle(clip.deliveryStyle);
+    setDeliveryStyleB(clip.deliveryStyleB ?? clip.deliveryStyle);
     setCustomDirection(clip.customDirection);
     setSpeed(clip.speed);
     setPitchSemitones(clip.pitchSemitones);
@@ -438,6 +661,7 @@ export default function App() {
     if (playingLibraryClipId === clipId) {
       stopPreviewAudio();
     }
+    audioBufferByIdRef.current.delete(clipId);
     setClips((prev) => {
       const remaining = prev.filter((c) => c.id !== clipId);
       if (activeClipId === clipId) {
@@ -445,45 +669,54 @@ export default function App() {
       }
       return remaining;
     });
+    await deleteClipFromStorage(clipId);
     if (user) {
+      try {
+        await deleteFirestoreClip(user.uid, clipId);
+      } catch (err) {
+        setErrorMessage(formatFriendlySyncError(err));
+      }
       try {
         const token = await getIdToken();
         if (token) {
           await deleteAccountClip(token, clipId);
         }
-      } catch (err) {
-        setErrorMessage(
-          err instanceof Error ? err.message : 'Could not delete saved clip.',
-        );
+      } catch {
+        // Non-blocking cleanup
       }
-    } else {
-      await deleteClipFromStorage(clipId);
     }
   };
 
   const handleClearLibrary = async () => {
+    const existingIds = clips.map((c) => c.id);
     stopPreviewAudio();
+    audioBufferByIdRef.current.clear();
     setClips([]);
     setActiveClipId(null);
+    await clearAllSavedClips();
     if (user) {
+      try {
+        await clearFirestoreClips(user.uid, existingIds);
+      } catch (err) {
+        setErrorMessage(formatFriendlySyncError(err));
+      }
       try {
         const token = await getIdToken();
         if (token) {
           await clearAccountClips(token);
         }
-      } catch (err) {
-        setErrorMessage(
-          err instanceof Error ? err.message : 'Could not clear saved library.',
-        );
+      } catch {
+        // Non-blocking cleanup
       }
-    } else {
-      await clearAllSavedClips();
     }
   };
 
   const handleVideoGenerated = (video: GeneratedVideoItem) => {
     setVideos((prev) => [video, ...prev]);
     if (user) {
+      void saveFirestoreVideoRecord(user.uid, video).catch(() => {
+        // Non-blocking history sync
+      });
       void (async () => {
         try {
           const token = await getIdToken();
@@ -491,7 +724,7 @@ export default function App() {
             await saveAccountVideoRecord(token, video);
           }
         } catch {
-          // Non-blocking: video remains playable and downloadable in session
+          // Non-blocking secondary record sync
         }
       })();
     }
@@ -500,6 +733,9 @@ export default function App() {
   const handleDeleteVideo = (videoId: string) => {
     setVideos((prev) => prev.filter((item) => item.id !== videoId));
     if (user) {
+      void deleteFirestoreVideoRecord(user.uid, videoId).catch(() => {
+        // Non-blocking cleanup
+      });
       void (async () => {
         try {
           const token = await getIdToken();
@@ -513,6 +749,95 @@ export default function App() {
     }
   };
 
+  const handleChangeActiveBook = (updated: BookProject) => {
+    const nextSeq = (bookEditSeqRef.current.get(updated.id) ?? 0) + 1;
+    bookEditSeqRef.current.set(updated.id, nextSeq);
+    setBookProjects((prev) => {
+      const exists = prev.some((p) => p.id === updated.id);
+      return exists ? prev.map((p) => (p.id === updated.id ? updated : p)) : [updated, ...prev];
+    });
+  };
+
+  const handleSaveBookProject = async (project: BookProject) => {
+    const seqAtSaveStart = bookEditSeqRef.current.get(project.id) ?? 0;
+    setBookProjects((prev) => {
+      const exists = prev.some((p) => p.id === project.id);
+      return exists ? prev.map((p) => (p.id === project.id ? project : p)) : [project, ...prev];
+    });
+    await saveBookProjectToStorage(project);
+    if (user) {
+      if (!hydratedPrefsRef.current) {
+        await upsertFirestoreUserProfile(user, latestPrefsRef.current);
+        hydratedPrefsRef.current = true;
+      }
+      await saveFirestoreBookProject(user.uid, project);
+    }
+    const prevSaved = bookSavedSeqRef.current.get(project.id) ?? 0;
+    if (seqAtSaveStart > prevSaved) {
+      bookSavedSeqRef.current.set(project.id, seqAtSaveStart);
+    }
+  };
+
+  const handleCreateNewBookProject = () => {
+    const now = new Date().toISOString();
+    const newId = `book-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const fresh: BookProject = {
+      ...createStarterBookProject(),
+      id: newId,
+      title: 'រឿងនិទានថ្មី · My New Storybook',
+      subtitle: 'Bilingual Children’s Picture Book',
+      author: user?.displayName || 'Samleng Kids Studio',
+      storyIdea: '',
+      moral: '',
+      createdAt: now,
+      updatedAt: now,
+    };
+    setBookProjects((prev) => [fresh, ...prev]);
+    setActiveBookId(fresh.id);
+    void handleSaveBookProject(fresh).catch(() => {
+      // Local storage copy already saved; cloud retry happens on next edit
+    });
+  };
+
+  const handleDeleteBookProject = async (projectId: string) => {
+    setBookProjects((prev) => {
+      const remaining = prev.filter((p) => p.id !== projectId);
+      const safeRemaining = remaining.length > 0 ? remaining : [createStarterBookProject()];
+      if (activeBookId === projectId) {
+        setActiveBookId(safeRemaining[0].id);
+      }
+      return safeRemaining;
+    });
+    await deleteBookProjectFromStorage(projectId);
+    if (user) {
+      void deleteFirestoreBookProject(user.uid, projectId).catch(() => {
+        // Non-blocking cleanup
+      });
+    }
+  };
+
+  const handleNarrateBookInVoiceStudio = (project: BookProject) => {
+    const narrationLines: string[] = [];
+    if (project.title.trim()) {
+      narrationLines.push(project.title.trim());
+    }
+    for (const page of project.pages) {
+      if (page.text.trim()) {
+        narrationLines.push(page.text.trim());
+      }
+      if (project.language === 'bilingual' && page.secondaryText.trim()) {
+        narrationLines.push(page.secondaryText.trim());
+      }
+    }
+    const combined = narrationLines.join('\n\n').slice(0, 5000);
+    setMode('single');
+    setTitle(project.title.slice(0, 120));
+    setScriptText(combined);
+    setDeliveryStyle('storytelling');
+    setActiveTab('studio');
+  };
+
+  const activeBook = bookProjects.find((p) => p.id === activeBookId) ?? bookProjects[0];
   const activeClip = clips.find((c) => c.id === activeClipId) ?? null;
 
   return (
@@ -530,6 +855,7 @@ export default function App() {
       <TopBar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
+        bookCount={bookProjects.length}
         clipCount={clips.length}
         videoCount={videos.length}
         onImportTextClick={() => fileInputRef.current?.click()}
@@ -559,6 +885,20 @@ export default function App() {
       )}
 
       <main className="flex-1">
+        {activeTab === 'books' && activeBook && (
+          <KidsBookStudioView
+            projects={bookProjects}
+            activeProject={activeBook}
+            isSignedIn={Boolean(user)}
+            onChangeActiveProject={handleChangeActiveBook}
+            onSelectProject={setActiveBookId}
+            onSaveProject={handleSaveBookProject}
+            onCreateNewProject={handleCreateNewBookProject}
+            onDeleteProject={handleDeleteBookProject}
+            onNarrateBookInVoiceStudio={handleNarrateBookInVoiceStudio}
+          />
+        )}
+
         {activeTab === 'studio' && (
           <StudioWorkspace
             mode={mode}
@@ -573,6 +913,8 @@ export default function App() {
             onSelectVoiceB={setSelectedVoiceBId}
             deliveryStyle={deliveryStyle}
             onDeliveryStyleChange={setDeliveryStyle}
+            deliveryStyleB={deliveryStyleB}
+            onDeliveryStyleBChange={setDeliveryStyleB}
             customDirection={customDirection}
             onCustomDirectionChange={setCustomDirection}
             speed={speed}
@@ -598,52 +940,65 @@ export default function App() {
             onDownloadFormat={handleDownloadFormat}
             previewingVoiceId={previewingVoiceId}
             loadingPreviewVoiceId={loadingPreviewVoiceId}
-            onPreviewVoice={(id) => void handlePreviewVoice(id)}
+            onPreviewVoice={(id) => void handlePreviewVoice(id, deliveryStyle)}
             onLoadSample={handleLoadSample}
             onOpenFullCatalog={() => setActiveTab('voices')}
           />
         )}
 
-        {activeTab === 'video' && (
-          <VideoAnimatorView
-            videos={videos}
-            onVideoGenerated={handleVideoGenerated}
-            onDeleteVideo={handleDeleteVideo}
-          />
-        )}
+        <Suspense
+          fallback={
+            <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-10 text-sm text-slate-500">
+              Loading workspace...
+            </div>
+          }
+        >
+          {activeTab === 'animation' && (
+            <VideoAnimatorView
+              videos={videos}
+              onVideoGenerated={handleVideoGenerated}
+              onDeleteVideo={handleDeleteVideo}
+            />
+          )}
 
-        {activeTab === 'voices' && (
-          <VoiceCatalogView
-            voices={VOICE_PROFILES}
-            selectedVoiceId={selectedVoiceId}
-            previewingVoiceId={previewingVoiceId}
-            loadingPreviewVoiceId={loadingPreviewVoiceId}
-            onPreviewVoice={(id) => void handlePreviewVoice(id)}
-            onUseVoiceInStudio={(voiceId) => {
-              setSelectedVoiceId(voiceId);
-              setActiveTab('studio');
-            }}
-          />
-        )}
+          {activeTab === 'voices' && (
+            <VoiceCatalogView
+              voices={VOICE_PROFILES}
+              selectedVoiceId={selectedVoiceId}
+              selectedDeliveryStyle={deliveryStyle}
+              onSelectDeliveryStyle={setDeliveryStyle}
+              previewingVoiceId={previewingVoiceId}
+              loadingPreviewVoiceId={loadingPreviewVoiceId}
+              onPreviewVoice={(id, style) => void handlePreviewVoice(id, style ?? deliveryStyle)}
+              onUseVoiceInStudio={(voiceId, style) => {
+                setSelectedVoiceId(voiceId);
+                if (style) {
+                  setDeliveryStyle(style);
+                }
+                setActiveTab('studio');
+              }}
+            />
+          )}
 
-        {activeTab === 'library' && (
-          <AudioLibraryView
-            clips={clips}
-            activeClipId={activeClipId}
-            playingClipId={playingLibraryClipId}
-            onTogglePlayClip={(clip) => void handleTogglePlayLibraryClip(clip)}
-            onLoadClipIntoStudio={handleLoadClipIntoStudio}
-            onDownloadClip={handleDownloadFormat}
-            onDeleteClip={(id) => void handleDeleteClip(id)}
-            onClearAll={() => void handleClearLibrary()}
-            onGoToStudio={() => setActiveTab('studio')}
-            selectedQuality={selectedQuality}
-          />
-        )}
+          {activeTab === 'library' && (
+            <AudioLibraryView
+              clips={clips}
+              activeClipId={activeClipId}
+              playingClipId={playingLibraryClipId}
+              onTogglePlayClip={(clip) => void handleTogglePlayLibraryClip(clip)}
+              onLoadClipIntoStudio={handleLoadClipIntoStudio}
+              onDownloadClip={handleDownloadFormat}
+              onDeleteClip={(id) => void handleDeleteClip(id)}
+              onClearAll={() => void handleClearLibrary()}
+              onGoToStudio={() => setActiveTab('studio')}
+              selectedQuality={selectedQuality}
+            />
+          )}
 
-        {activeTab === 'formats' && (
-          <FormatGuideView onGoToStudio={() => setActiveTab('studio')} />
-        )}
+          {activeTab === 'formats' && (
+            <FormatGuideView onGoToStudio={() => setActiveTab('studio')} />
+          )}
+        </Suspense>
       </main>
     </div>
   );

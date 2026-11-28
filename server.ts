@@ -6,12 +6,22 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import express from 'express';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
   getDeliveryStyleById,
   getFormatSpec,
   getVoiceById,
 } from './src/data/voices.ts';
+import { getBookArtStyle } from './src/data/bookTemplates.ts';
+import type {
+  BookAgeGroup,
+  BookArtStyleId,
+  BookCharacter,
+  BookLanguage,
+  BookPage,
+  BookTrimSize,
+  PageLayoutId,
+} from './src/types/book.ts';
 import type { AudioFormat, AudioQuality, SynthesisMode } from './src/types/tts.ts';
 import type {
   VideoAspectRatio,
@@ -22,13 +32,23 @@ import type {
 import {
   buildDownloadFilename,
   clampAudioSettings,
+  composeSpeechStyleInstruction,
   parseDialogueScript,
   parseRetryAfterSeconds,
 } from './src/utils/audioUtils.ts';
 import {
   buildVideoDownloadFilename,
+  composeVideoPrompt,
   validateVideoAnimateInput,
 } from './src/utils/videoUtils.ts';
+import {
+  MAX_BOOK_STORY_IDEA_CHARS,
+  buildCharacterConsistencyBrief,
+  getIllustrationViewBox,
+  isValidArtStyle,
+  sanitizeIllustrationSvg,
+  svgToDataUrl,
+} from './src/utils/bookUtils.ts';
 import {
   clearUserAudioClips,
   deleteUserAudioClip,
@@ -44,6 +64,8 @@ import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
 const execFileAsync = promisify(execFile);
 const TTS_MODEL = 'gemini-3.8-flash-tts';
 const TTS_FALLBACK_MODEL = 'gemini-3.8-flash-lite-tts';
+const BOOK_MODEL = 'gemini-4-hydrogen';
+const BOOK_FALLBACK_MODEL = 'gemini-3.1-flash-lite';
 const VIDEO_MODEL = 'gemini-omni-1.2-flash';
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -162,25 +184,30 @@ function formatVideoApiError(err: unknown): { status: number; message: string } 
 
 async function runVideoAnimationJob(
   job: VideoJobRecord,
-  imageBase64: string,
-  mimeType: string,
+  imageBase64?: string,
+  mimeType?: string,
 ) {
   try {
     const ai = getInteractionsAiClient();
+    const interactionInput =
+      imageBase64 && mimeType
+        ? [
+            {
+              type: 'image' as const,
+              mime_type: mimeType,
+              data: imageBase64,
+            },
+            {
+              type: 'text' as const,
+              text: job.prompt,
+            },
+          ]
+        : job.prompt;
+
     const interaction = await ai.interactions.create(
       {
         model: VIDEO_MODEL,
-        input: [
-          {
-            type: 'image',
-            mime_type: mimeType,
-            data: imageBase64,
-          },
-          {
-            type: 'text',
-            text: job.prompt,
-          },
-        ],
+        input: interactionInput,
         background: false,
         store: false,
         stream: false,
@@ -417,6 +444,18 @@ async function callGeminiWithRetry<T>(fn: () => Promise<T>, maxRetries = 2): Pro
   throw lastError;
 }
 
+function isFallbackEligibleModelError(err: unknown): boolean {
+  if (isRateLimitError(err)) return true;
+  const message = err instanceof Error ? err.message : String(err);
+  return (
+    message.includes('503') ||
+    message.includes('UNAVAILABLE') ||
+    message.includes('OVERLOADED') ||
+    message.includes('high demand') ||
+    message.includes('DEADLINE_EXCEEDED')
+  );
+}
+
 function formatApiError(err: unknown): {
   status: number;
   message: string;
@@ -443,18 +482,25 @@ function formatApiError(err: unknown): {
     return {
       status: 429,
       retryAfterSeconds,
-      message: `Audio synthesis rate limit reached. Please wait about ${retryAfterSeconds} seconds and retry, or select a billing-enabled API key in Settings > Secrets for higher quota.`,
+      message: `Free Tier rate limit reached. Please wait about ${retryAfterSeconds} seconds and try again.`,
+    };
+  }
+  if (raw.includes('503') || raw.includes('UNAVAILABLE') || raw.includes('high demand')) {
+    return {
+      status: 503,
+      message:
+        'The AI model is temporarily busy due to high demand. Please wait a few seconds and click Regenerate to try again.',
     };
   }
   if (raw.includes('NOT_FOUND') || raw.includes('404')) {
     return {
       status: 404,
-      message: `The requested TTS model (${TTS_MODEL}) was not found for this API key.`,
+      message: `The requested AI model was not found for this API key.`,
     };
   }
   return {
     status: 500,
-    message: raw || 'Audio synthesis failed unexpectedly. Please try again.',
+    message: raw || 'The AI request failed unexpectedly. Please try again.',
   };
 }
 
@@ -468,6 +514,7 @@ function getSynthesisCacheKey(params: {
   voiceId: string;
   voiceBId?: string;
   deliveryStyle: string;
+  deliveryStyleB?: string;
   customDirection?: string;
 }): string {
   const payload = JSON.stringify([
@@ -475,6 +522,7 @@ function getSynthesisCacheKey(params: {
     params.voiceId,
     params.mode === 'dialogue' ? params.voiceBId ?? '' : '',
     params.deliveryStyle,
+    params.mode === 'dialogue' ? params.deliveryStyleB ?? params.deliveryStyle : '',
     (params.customDirection ?? '').trim(),
     params.text.trim(),
   ]);
@@ -500,6 +548,7 @@ async function synthesizeSpeechWav(params: {
   voiceId: string;
   voiceBId?: string;
   deliveryStyle: string;
+  deliveryStyleB?: string;
   customDirection?: string;
 }): Promise<{ wavBuffer: Buffer; model: string }> {
   const cacheKey = getSynthesisCacheKey(params);
@@ -510,16 +559,9 @@ async function synthesizeSpeechWav(params: {
 
   const ai = getAiClient();
   const voiceA = getVoiceById(params.voiceId);
-  const styleOption = getDeliveryStyleById(params.deliveryStyle);
+  const styleOptionA = getDeliveryStyleById(params.deliveryStyle);
+  const styleOptionB = getDeliveryStyleById(params.deliveryStyleB || params.deliveryStyle);
   const customDir = (params.customDirection ?? '').trim();
-
-  const buildStyleInstruction = (basePrompt: string) => {
-    const pieces = [basePrompt, styleOption.promptHint];
-    if (customDir) {
-      pieces.push(`Additional vocal direction: ${customDir}`);
-    }
-    return pieces.join(' ');
-  };
 
   if (params.mode === 'dialogue') {
     const voiceB = getVoiceById(params.voiceBId || 'vichea-podcast');
@@ -537,9 +579,10 @@ async function synthesizeSpeechWav(params: {
       text: turn.text,
       speechMetadata: {
         speaker: turn.speaker,
-        style: buildStyleInstruction(
-          turn.speaker === speakerAName ? voiceA.stylePrompt : voiceB.stylePrompt,
-        ),
+        style:
+          turn.speaker === speakerAName
+            ? composeSpeechStyleInstruction(voiceA, styleOptionA, customDir)
+            : composeSpeechStyleInstruction(voiceB, styleOptionB, customDir),
       },
     }));
 
@@ -600,7 +643,7 @@ async function synthesizeSpeechWav(params: {
             {
               text: params.text,
               speechMetadata: {
-                style: buildStyleInstruction(voiceA.stylePrompt),
+                style: composeSpeechStyleInstruction(voiceA, styleOptionA, customDir),
               },
             },
           ],
@@ -643,6 +686,10 @@ const previewCache = new Map<string, { wavBase64: string; durationSeconds: numbe
 
 async function startServer() {
   const app = express();
+  app.use((_req, res, next) => {
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    next();
+  });
   app.use(express.json({ limit: '45mb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -890,6 +937,8 @@ async function startServer() {
       const voiceId = typeof body.voiceId === 'string' ? body.voiceId : 'sophea-news';
       const voiceBId = typeof body.voiceBId === 'string' ? body.voiceBId : 'vichea-podcast';
       const deliveryStyle = typeof body.deliveryStyle === 'string' ? body.deliveryStyle : 'natural';
+      const deliveryStyleB =
+        typeof body.deliveryStyleB === 'string' ? body.deliveryStyleB : deliveryStyle;
       const customDirection = typeof body.customDirection === 'string' ? body.customDirection.slice(0, 300) : '';
       const normalize = Boolean(body.normalize);
       const { speed, pitchSemitones } = clampAudioSettings(
@@ -903,6 +952,7 @@ async function startServer() {
         voiceId,
         voiceBId,
         deliveryStyle,
+        deliveryStyleB,
         customDirection,
       });
 
@@ -943,15 +993,20 @@ async function startServer() {
   app.post('/api/tts/preview', async (req, res) => {
     try {
       const voiceId = typeof req.body?.voiceId === 'string' ? req.body.voiceId : 'sophea-news';
+      const rawStyle =
+        typeof req.body?.deliveryStyle === 'string' ? req.body.deliveryStyle : 'natural';
       const voice = getVoiceById(voiceId);
+      const styleOption = getDeliveryStyleById(rawStyle);
+      const cacheKey = `${voice.id}:${styleOption.id}`;
 
-      const cached = previewCache.get(voice.id);
+      const cached = previewCache.get(cacheKey);
       if (cached) {
         return res.json({
           wavBase64: cached.wavBase64,
           mimeType: 'audio/wav',
           durationSeconds: cached.durationSeconds,
           voiceId: voice.id,
+          deliveryStyle: styleOption.id,
         });
       }
 
@@ -959,18 +1014,19 @@ async function startServer() {
         text: voice.sampleText,
         mode: 'single',
         voiceId: voice.id,
-        deliveryStyle: 'natural',
+        deliveryStyle: styleOption.id,
       });
 
       const durationSeconds = Math.round(readWavDurationSeconds(synthesized.wavBuffer) * 10) / 10;
       const wavBase64 = synthesized.wavBuffer.toString('base64');
-      previewCache.set(voice.id, { wavBase64, durationSeconds });
+      previewCache.set(cacheKey, { wavBase64, durationSeconds });
 
       return res.json({
         wavBase64,
         mimeType: 'audio/wav',
         durationSeconds,
         voiceId: voice.id,
+        deliveryStyle: styleOption.id,
       });
     } catch (err) {
       const formatted = formatApiError(err);
@@ -1043,12 +1099,17 @@ async function startServer() {
       // Ensure API key exists before launching background interaction job
       getInteractionsAiClient();
 
+      const composedPrompt = composeVideoPrompt(
+        validated.value.prompt,
+        validated.value.motionDirectionId,
+      );
+
       const jobId = `vid-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
       const job: VideoJobRecord = {
         jobId,
         status: 'processing',
         model: VIDEO_MODEL,
-        prompt: validated.value.prompt,
+        prompt: composedPrompt,
         aspectRatio: validated.value.aspectRatio,
         duration: validated.value.duration,
         resolution: validated.value.resolution,
@@ -1162,6 +1223,464 @@ async function startServer() {
 
     res.setHeader('Content-Length', String(total));
     return res.send(buffer);
+  });
+
+  // =========================================================================
+  // Kids' Book Design AI Endpoints (100% Gemini Free-Tier Eligible)
+  // =========================================================================
+  app.post('/api/books/generate-story', async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const idea = typeof body.idea === 'string' ? body.idea.trim() : '';
+      if (!idea || idea.length < 4) {
+        return res.status(400).json({
+          error: 'Please describe your children’s story idea before generating.',
+        });
+      }
+      if (idea.length > MAX_BOOK_STORY_IDEA_CHARS) {
+        return res.status(400).json({
+          error: `Story idea must be ${MAX_BOOK_STORY_IDEA_CHARS} characters or fewer.`,
+        });
+      }
+
+      const language: BookLanguage =
+        body.language === 'khmer' || body.language === 'english' || body.language === 'bilingual'
+          ? body.language
+          : 'bilingual';
+      const ageGroup: BookAgeGroup =
+        body.ageGroup === '3-5' || body.ageGroup === '6-8' || body.ageGroup === '9-12'
+          ? body.ageGroup
+          : '6-8';
+      const pageCount = Math.max(4, Math.min(10, Math.round(Number(body.pageCount) || 6)));
+      const artStyleId: BookArtStyleId = isValidArtStyle(String(body.artStyle || ''))
+        ? (body.artStyle as BookArtStyleId)
+        : 'watercolor-storybook';
+      const artStyleSpec = getBookArtStyle(artStyleId);
+
+      const languageDirective =
+        language === 'khmer'
+          ? 'Write the book title, subtitle, moral, page titles, and main page text in natural, warm, child-friendly Khmer Unicode script (ភាសាខ្មែរ). Leave secondaryText empty string "".'
+          : language === 'english'
+            ? 'Write the book title, subtitle, moral, page titles, and main page text in warm, joyful, age-appropriate English. Leave secondaryText empty string "".'
+            : 'Write bilingual Khmer & English children’s book text: put warm natural Khmer Unicode (ភាសាខ្មែរ) in `text`, and put the matching English translation in `secondaryText`. For `title`, `subtitle`, and each page `title`, combine Khmer and English separated by " · ".';
+
+      const prompt = [
+        'You are an award-winning children’s picture book author and illustrator director.',
+        `Create a complete, heartwarming, age-appropriate children’s storybook for ages ${ageGroup} based on this story idea:`,
+        `"${idea}"`,
+        '',
+        `Language requirement: ${languageDirective}`,
+        `Exact number of pages: ${pageCount}.`,
+        `- Page 1 MUST use layout "cover" with the book cover title and tagline.`,
+        `- Interior pages should vary naturally between "image-top", "image-left", "image-right", and "full-bleed".`,
+        `- The final page should provide a heartwarming resolution and gentle story moral.`,
+        `Visual style: ${artStyleSpec.name} (${artStyleSpec.promptCue}).`,
+        '',
+        'CRITICAL — Character Consistency Bible:',
+        'Define 2 to 3 recurring main characters in `characters`. For EVERY character, specify exact visual traits, clothing/outfit, and 3–4 concrete hex color codes (e.g. "#2563EB, #FACC15, #1E293B") so every illustration draws the exact same character consistently.',
+        'For every page, list which character IDs appear in `featuredCharacterIds` and write a vivid English `illustrationPrompt` describing the exact scene composition, action, setting, and character poses.',
+      ].join('\n');
+
+      const responseSchema = {
+        type: Type.OBJECT,
+        properties: {
+          title: { type: Type.STRING },
+          subtitle: { type: Type.STRING },
+          moral: { type: Type.STRING },
+          characters: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                id: { type: Type.STRING },
+                name: { type: Type.STRING },
+                role: { type: Type.STRING },
+                appearance: { type: Type.STRING },
+                outfit: { type: Type.STRING },
+                colorPalette: { type: Type.STRING },
+                personality: { type: Type.STRING },
+              },
+              required: [
+                'id',
+                'name',
+                'role',
+                'appearance',
+                'outfit',
+                'colorPalette',
+                'personality',
+              ],
+            },
+          },
+          pages: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                title: { type: Type.STRING },
+                text: { type: Type.STRING },
+                secondaryText: { type: Type.STRING },
+                layout: { type: Type.STRING },
+                illustrationPrompt: { type: Type.STRING },
+                sceneMood: { type: Type.STRING },
+                featuredCharacterIds: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+              },
+              required: [
+                'title',
+                'text',
+                'secondaryText',
+                'layout',
+                'illustrationPrompt',
+                'sceneMood',
+                'featuredCharacterIds',
+              ],
+            },
+          },
+        },
+        required: ['title', 'subtitle', 'moral', 'characters', 'pages'],
+      };
+
+      const ai = getAiClient();
+      const requestStory = async (modelName: string) =>
+        ai.models.generateContent({
+          model: modelName,
+          contents: prompt,
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema,
+            thinkingConfig:
+              modelName === BOOK_MODEL ? { thinkingLevel: ThinkingLevel.LOW } : undefined,
+          },
+        });
+
+      let usedModel = BOOK_MODEL;
+      const response = await enqueueGeminiCall(async () => {
+        try {
+          return await callGeminiWithRetry(() => requestStory(BOOK_MODEL), 1);
+        } catch (err) {
+          if (isFallbackEligibleModelError(err)) {
+            usedModel = BOOK_FALLBACK_MODEL;
+            return await callGeminiWithRetry(() => requestStory(BOOK_FALLBACK_MODEL), 1);
+          }
+          throw err;
+        }
+      });
+
+      const rawText = response.text?.trim() || '';
+      if (!rawText) {
+        throw new Error('The AI model returned an empty story response. Please try again.');
+      }
+
+      const parsed = JSON.parse(rawText) as {
+        title?: string;
+        subtitle?: string;
+        moral?: string;
+        characters?: Partial<BookCharacter>[];
+        pages?: Array<{
+          title?: string;
+          text?: string;
+          secondaryText?: string;
+          layout?: string;
+          illustrationPrompt?: string;
+          sceneMood?: string;
+          featuredCharacterIds?: string[];
+        }>;
+      };
+
+      const validLayouts: PageLayoutId[] = [
+        'cover',
+        'image-top',
+        'image-left',
+        'image-right',
+        'full-bleed',
+        'text-only',
+      ];
+
+      const characters: BookCharacter[] = (parsed.characters || [])
+        .slice(0, 6)
+        .map((c, idx) => ({
+          id: (c.id || `char-${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 48),
+          name: (c.name || `Character ${idx + 1}`).slice(0, 80),
+          role: (c.role || 'Hero').slice(0, 80),
+          appearance: (c.appearance || 'Friendly storybook character with bright expressive eyes').slice(0, 300),
+          outfit: (c.outfit || 'Colorful storybook attire').slice(0, 240),
+          colorPalette: (c.colorPalette || '#2563EB, #FACC15, #F97316').slice(0, 120),
+          personality: (c.personality || 'Kind and curious').slice(0, 200),
+        }));
+
+      const charIdSet = new Set(characters.map((c) => c.id));
+      const fallbackLayouts: PageLayoutId[] = ['image-top', 'image-left', 'image-right', 'full-bleed'];
+
+      const pages: BookPage[] = (parsed.pages || []).slice(0, 12).map((p, idx) => {
+        const rawLayout = String(p.layout || '');
+        const safeLayout: PageLayoutId =
+          idx === 0
+            ? 'cover'
+            : validLayouts.includes(rawLayout as PageLayoutId) && rawLayout !== 'cover'
+              ? (rawLayout as PageLayoutId)
+              : fallbackLayouts[idx % fallbackLayouts.length];
+
+        const featured = Array.isArray(p.featuredCharacterIds)
+          ? p.featuredCharacterIds.filter((id) => charIdSet.has(id))
+          : [];
+
+        return {
+          id: `page-${Date.now()}-${idx + 1}`,
+          title: (p.title || (idx === 0 ? parsed.title || 'Story Cover' : `Page ${idx + 1}`)).slice(0, 160),
+          text: (p.text || '').slice(0, 2000),
+          secondaryText: language === 'bilingual' ? (p.secondaryText || '').slice(0, 2000) : '',
+          layout: safeLayout,
+          illustrationPrompt: (
+            p.illustrationPrompt ||
+            `Colorful children storybook scene for page ${idx + 1}`
+          ).slice(0, 600),
+          illustrationDataUrl: '',
+          illustrationSource: 'none',
+          sceneMood: (p.sceneMood || 'Warm & joyful').slice(0, 100),
+          featuredCharacterIds:
+            featured.length > 0 ? featured : characters.slice(0, 2).map((c) => c.id),
+        };
+      });
+
+      if (pages.length === 0) {
+        throw new Error('Could not build book pages from AI story output. Please try again.');
+      }
+
+      return res.json({
+        title: (parsed.title || 'My Storybook').slice(0, 160),
+        subtitle: (parsed.subtitle || '').slice(0, 220),
+        moral: (parsed.moral || '').slice(0, 300),
+        characters,
+        pages,
+        model: usedModel,
+      });
+    } catch (err) {
+      const formatted = formatApiError(err);
+      return res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  const buildStyleCraftDirective = (styleId: BookArtStyleId): string => {
+    switch (styleId) {
+      case '3d-cartoon':
+        return '3D CARTOON RENDERING TECHNIQUE: Sculpt every character and prop with multi-stop <radialGradient> spherical shading, glossy eye catchlights, soft warm cheek subsurface glow, soft rim highlights, and grounded <filter><feGaussianBlur stdDeviation="8"/></filter> ambient contact shadows for a plush Pixar-style 3D picture-book look.';
+      case 'hand-drawn-storybook':
+        return 'HAND-DRAWN STORYBOOK TECHNIQUE: Use expressive warm sepia ink outlines (#3F2E21, stroke-width 2.5–4, stroke-linecap="round", stroke-linejoin="round"), cozy layered gouache fills, delicate foliage tufts, gentle hatching accents, and classic heirloom picture-book charm.';
+      case 'modern-digital':
+        return 'MODERN DIGITAL ILLUSTRATION TECHNIQUE: Build bold editorial picture-book silhouettes, layered atmospheric parallax hills/trees, crisp contemporary color blocking, glowing directional sunlight beams (semi-transparent polygons), and clean foreground botanical framing.';
+      case 'khmer-folk-art':
+        return 'KHMER HERITAGE & LOTUS TECHNIQUE: Showcase graceful Cambodian sugar palm silhouettes, layered blooming pink lotus petals with dewdrop highlights, Mekong river golden shimmer reflections, carved wooden stilt house silhouettes, and warm glowing festival lanterns.';
+      default:
+        return 'WATERCOLOR STORYBOOK TECHNIQUE: Layer translucent soft washes (opacity 0.55–0.92), warm golden sunlight gradients, soft blurred cloud edges (<feGaussianBlur>), delicate layered petals and leaves, and luminous painterly storybook lighting.';
+    }
+  };
+
+  const generateHighCraftBookIllustration = async (params: {
+    scenePrompt: string;
+    pageText?: string;
+    pageTitle?: string;
+    sceneMood?: string;
+    artStyleId: BookArtStyleId;
+    pageLayout: PageLayoutId;
+    trimSize: BookTrimSize;
+    characters: BookCharacter[];
+    featuredCharacterIds: string[];
+    improvementFeedback?: string;
+  }) => {
+    const artStyleSpec = getBookArtStyle(params.artStyleId);
+    const viewBox = getIllustrationViewBox(params.pageLayout, params.trimSize);
+    const consistencyBrief = buildCharacterConsistencyBrief(
+      params.characters,
+      params.featuredCharacterIds,
+    );
+    const craftDirective = buildStyleCraftDirective(params.artStyleId);
+
+    const svgPrompt = [
+      'You are an award-winning published children’s picture book illustrator.',
+      `Create a rich, lush, publication-grade full-color illustration as a standalone valid SVG with viewBox="0 0 ${viewBox.width} ${viewBox.height}".`,
+      'Output ONLY raw <svg xmlns="http://www.w3.org/2000/svg" viewBox="...">...</svg> markup. No markdown fences, no commentary.',
+      '',
+      `STORY & SCENE TO ILLUSTRATE: ${params.scenePrompt}`,
+      params.pageText ? `PAGE STORY CONTENT (visuals MUST accurately match this educational & narrative moment): ${params.pageText}` : '',
+      params.pageTitle ? `Page context: ${params.pageTitle}` : '',
+      `Mood & lighting: ${params.sceneMood || 'Warm & joyful'}`,
+      `Layout composition (${params.pageLayout}): ${viewBox.compositionHint}`,
+      `Art direction: ${artStyleSpec.name} — ${artStyleSpec.promptCue}`,
+      craftDirective,
+      params.improvementFeedback
+        ? `\nUSER REVIEW & IMPROVEMENT REQUEST (apply these visual improvements faithfully while preserving locked character identity):\n${params.improvementFeedback}`
+        : '',
+      '',
+      'LOCKED CHARACTER CONSISTENCY BIBLE (match exact face proportions, hairstyles, skin tones, clothing, accessories, and hex colors on EVERY page):',
+      consistencyBrief,
+      '',
+      'PUBLISHED CHILDREN’S BOOK QUALITY STANDARDS:',
+      `1. Fill the entire ${viewBox.width}×${viewBox.height} canvas edge-to-edge with 4 distinct depth layers: (a) rich sky/atmosphere gradient & sun/moon/stars, (b) distant scenery & architecture, (c) expressive midground characters & props interacting directly with the story moment, and (d) foreground framing foliage/flowers/ripples.`,
+      '2. Aim for rich, museum-grade storybook detail (60–110 well-crafted vector elements using <defs>, <linearGradient>, <radialGradient>, soft <filter><feGaussianBlur/></filter> shadows/glows, layered <path>, <circle>, <ellipse>, <polygon>). Never produce sparse or stick-figure clip-art.',
+      '3. ANATOMY & EXPRESSION: Draw warm, symmetrical, expressive storybook faces with bright eyes + white catchlights, soft rosy cheeks, joyful smiles, and clean natural hands/limbs (never distorted faces or extra fingers).',
+      '4. ZERO EMBEDDED TEXT: Strictly NEVER include any <text>, <tspan>, letters, words, numbers, titles, or watermarks inside the illustration. All Khmer and English text is laid out separately on the book page.',
+      '5. SAFETY: Never use <script>, <foreignObject>, <image>, external URLs, or event handler attributes.',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const ai = getAiClient();
+    const requestSvg = async (modelName: string) =>
+      ai.models.generateContent({
+        model: modelName,
+        contents: svgPrompt,
+        config: {
+          thinkingConfig:
+            modelName === BOOK_MODEL ? { thinkingLevel: ThinkingLevel.MEDIUM } : undefined,
+        },
+      });
+
+    let usedModel = BOOK_MODEL;
+    const response = await enqueueGeminiCall(async () => {
+      try {
+        return await callGeminiWithRetry(() => requestSvg(BOOK_MODEL), 1);
+      } catch (err) {
+        if (isFallbackEligibleModelError(err)) {
+          usedModel = BOOK_FALLBACK_MODEL;
+          return await callGeminiWithRetry(() => requestSvg(BOOK_FALLBACK_MODEL), 1);
+        }
+        throw err;
+      }
+    });
+
+    const rawOutput = response.text || '';
+    const cleanSvg = sanitizeIllustrationSvg(rawOutput);
+    if (!cleanSvg) {
+      throw new Error(
+        'Could not render a clean illustration for this scene. Please click Regenerate to try again.',
+      );
+    }
+
+    return {
+      dataUrl: svgToDataUrl(cleanSvg),
+      svg: cleanSvg,
+      model: usedModel,
+    };
+  };
+
+  app.post('/api/books/generate-illustration', async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const scenePrompt = typeof body.scenePrompt === 'string' ? body.scenePrompt.trim() : '';
+      if (!scenePrompt) {
+        return res.status(400).json({ error: 'Please provide an illustration scene description.' });
+      }
+
+      const artStyleId: BookArtStyleId = isValidArtStyle(String(body.artStyle || ''))
+        ? (body.artStyle as BookArtStyleId)
+        : 'watercolor-storybook';
+      const validLayouts: PageLayoutId[] = [
+        'cover',
+        'image-top',
+        'image-left',
+        'image-right',
+        'full-bleed',
+        'background-scene',
+        'text-only',
+      ];
+      const pageLayout: PageLayoutId = validLayouts.includes(body.pageLayout as PageLayoutId)
+        ? (body.pageLayout as PageLayoutId)
+        : 'image-top';
+      const trimSize: BookTrimSize =
+        body.trimSize === 'a4-landscape' || body.trimSize === 'letter-portrait'
+          ? body.trimSize
+          : 'square-8.5';
+
+      const result = await generateHighCraftBookIllustration({
+        scenePrompt,
+        pageText: typeof body.pageText === 'string' ? body.pageText.trim().slice(0, 600) : '',
+        pageTitle: typeof body.pageTitle === 'string' ? body.pageTitle.trim().slice(0, 140) : '',
+        sceneMood:
+          typeof body.sceneMood === 'string'
+            ? body.sceneMood.trim().slice(0, 100)
+            : 'Warm & cheerful',
+        artStyleId,
+        pageLayout,
+        trimSize,
+        characters: Array.isArray(body.characters) ? body.characters.slice(0, 8) : [],
+        featuredCharacterIds: Array.isArray(body.featuredCharacterIds)
+          ? body.featuredCharacterIds
+          : [],
+      });
+
+      return res.json(result);
+    } catch (err) {
+      const formatted = formatApiError(err);
+      return res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  app.post('/api/books/improve-illustration', async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const scenePrompt = typeof body.scenePrompt === 'string' ? body.scenePrompt.trim() : '';
+      const improvementFeedback =
+        typeof body.improvementFeedback === 'string'
+          ? body.improvementFeedback.trim().slice(0, 400)
+          : '';
+      if (!scenePrompt) {
+        return res.status(400).json({ error: 'Please provide the scene description to improve.' });
+      }
+      if (!improvementFeedback) {
+        return res.status(400).json({
+          error: 'Please describe how you would like to improve this illustration.',
+        });
+      }
+
+      const artStyleId: BookArtStyleId = isValidArtStyle(String(body.artStyle || ''))
+        ? (body.artStyle as BookArtStyleId)
+        : 'watercolor-storybook';
+      const validLayouts: PageLayoutId[] = [
+        'cover',
+        'image-top',
+        'image-left',
+        'image-right',
+        'full-bleed',
+        'background-scene',
+        'text-only',
+      ];
+      const pageLayout: PageLayoutId = validLayouts.includes(body.pageLayout as PageLayoutId)
+        ? (body.pageLayout as PageLayoutId)
+        : 'image-top';
+      const trimSize: BookTrimSize =
+        body.trimSize === 'a4-landscape' || body.trimSize === 'letter-portrait'
+          ? body.trimSize
+          : 'square-8.5';
+
+      const result = await generateHighCraftBookIllustration({
+        scenePrompt,
+        pageText: typeof body.pageText === 'string' ? body.pageText.trim().slice(0, 600) : '',
+        pageTitle: typeof body.pageTitle === 'string' ? body.pageTitle.trim().slice(0, 140) : '',
+        sceneMood:
+          typeof body.sceneMood === 'string'
+            ? body.sceneMood.trim().slice(0, 100)
+            : 'Warm & cheerful',
+        artStyleId,
+        pageLayout,
+        trimSize,
+        characters: Array.isArray(body.characters) ? body.characters.slice(0, 8) : [],
+        featuredCharacterIds: Array.isArray(body.featuredCharacterIds)
+          ? body.featuredCharacterIds
+          : [],
+        improvementFeedback,
+      });
+
+      return res.json(result);
+    } catch (err) {
+      const formatted = formatApiError(err);
+      return res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'API route not found.' });
   });
 
   if (process.env.NODE_ENV !== 'production') {

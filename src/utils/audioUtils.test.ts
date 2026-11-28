@@ -10,8 +10,10 @@ import {
   formatDuration,
   formatFileSize,
   getCharacterLimitState,
+  getPitchProfile,
   parseDialogueScript,
   parseRetryAfterSeconds,
+  samplePitchWaveY,
 } from './audioUtils';
 
 test('detectScriptLanguage accurately classifies Khmer, English, mixed, and empty input', () => {
@@ -108,3 +110,83 @@ test('parseRetryAfterSeconds extracts retry delays from Gemini 429 messages', ()
   assert.equal(parseRetryAfterSeconds('{"retryDelay":"8s"}'), 8);
   assert.equal(parseRetryAfterSeconds('generic error'), null);
 });
+
+test('getPitchProfile computes equal-temperament frequency ratios, Hz estimates, and tone labels', () => {
+  const neutralFemale = getPitchProfile(0, 'female');
+  assert.equal(neutralFemale.semitones, 0);
+  assert.equal(neutralFemale.ratio, 1);
+  assert.equal(neutralFemale.estimatedHz, 210);
+  assert.equal(neutralFemale.toneLabel, 'Natural');
+
+  const deepMale = getPitchProfile(-4, 'male');
+  assert.equal(deepMale.semitones, -4);
+  assert.ok(deepMale.ratio < 0.8 && deepMale.ratio > 0.79);
+  assert.equal(deepMale.estimatedHz, 99);
+  assert.equal(deepMale.toneLabel, 'Deep & Warm');
+
+  const highFemale = getPitchProfile(4, 'female');
+  assert.equal(highFemale.semitones, 4);
+  assert.ok(highFemale.ratio > 1.25 && highFemale.ratio < 1.27);
+  assert.equal(highFemale.estimatedHz, 265);
+  assert.equal(highFemale.toneLabel, 'Bright & High');
+  assert.ok(highFemale.cycles > neutralFemale.cycles);
+  assert.ok(deepMale.cycles < neutralFemale.cycles);
+
+  // Clamps out-of-range semitones safely
+  assert.equal(getPitchProfile(15, 'female').semitones, 4);
+  assert.equal(getPitchProfile(-15, 'male').semitones, -4);
+});
+
+test('samplePitchWaveY anchors cleanly to zero at boundaries and increases oscillation density with higher pitch', () => {
+  assert.equal(Math.abs(samplePitchWaveY(0, 3.2, 0, 0)) < 1e-6, true);
+  assert.equal(Math.abs(samplePitchWaveY(1, 3.2, 0, 0)) < 1e-6, true);
+
+  const countZeroCrossings = (cycles: number) => {
+    let crossings = 0;
+    let prev = samplePitchWaveY(0.05, cycles, 0, 0);
+    for (let i = 6; i <= 95; i++) {
+      const curr = samplePitchWaveY(i / 100, cycles, 0, 0);
+      if ((prev <= 0 && curr > 0) || (prev >= 0 && curr < 0)) {
+        crossings++;
+      }
+      prev = curr;
+    }
+    return crossings;
+  };
+
+  const lowCrossings = countZeroCrossings(getPitchProfile(-4).cycles);
+  const highCrossings = countZeroCrossings(getPitchProfile(4).cycles);
+  assert.ok(highCrossings > lowCrossings);
+});
+
+test('every voice profile supports all 8 Delivery Styles & Moods without contradictory mood lock-in', async () => {
+  const { composeSpeechStyleInstruction } = await import('./audioUtils');
+  const { DELIVERY_STYLES, VOICE_PROFILES } = await import('../data/voices');
+
+  assert.equal(DELIVERY_STYLES.length, 8);
+  const allStyleIds = DELIVERY_STYLES.map((s) => s.id);
+
+  for (const voice of VOICE_PROFILES) {
+    assert.deepEqual(
+      voice.supportedStyles,
+      allStyleIds,
+      `${voice.name} must support every Delivery Style & Mood`,
+    );
+    assert.ok(voice.voiceIdentityPrompt.length > 20);
+    // Ensure voice identity prompts never lock a speaker to a single conflicting mood
+    assert.doesNotMatch(
+      voice.voiceIdentityPrompt,
+      /meditation|sleep stories|film trailers|news anchor/i,
+      `${voice.name} identity prompt must remain style-neutral`,
+    );
+
+    for (const style of DELIVERY_STYLES) {
+      const instruction = composeSpeechStyleInstruction(voice, style, 'Crisp ending pause');
+      assert.ok(instruction.includes(voice.voiceIdentityPrompt));
+      assert.ok(instruction.includes(`Delivery Style & Mood (${style.label})`));
+      assert.ok(instruction.includes(style.promptHint));
+      assert.ok(instruction.includes('Additional vocal direction: Crisp ending pause'));
+    }
+  }
+});
+

@@ -1,0 +1,479 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile and default studio voice/export preferences for Samleng Studio.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the account owner."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Verified email address of the user."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Display name from Google Sign-In."
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Avatar URL from Google Sign-In."
+        },
+        "defaultVoiceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Preferred Khmer or multilingual voice profile ID."
+        },
+        "defaultFormat": {
+          "type": "string",
+          "enum": ["mp3", "wav", "ogg", "flac", "m4a"],
+          "maxLength": 10,
+          "description": "Preferred audio download format."
+        },
+        "defaultQuality": {
+          "type": "string",
+          "enum": ["standard", "studio", "master"],
+          "maxLength": 16,
+          "description": "Preferred export fidelity tier."
+        },
+        "defaultSpeed": {
+          "type": "number",
+          "description": "Preferred speaking speed between 0.75 and 1.35."
+        },
+        "defaultPitchSemitones": {
+          "type": "number",
+          "description": "Preferred pitch shift between -4 and 4 semitones."
+        },
+        "defaultNormalize": {
+          "type": "boolean",
+          "description": "Whether broadcast loudness normalization is enabled."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "photoUrl",
+        "defaultVoiceId",
+        "defaultFormat",
+        "defaultQuality",
+        "defaultSpeed",
+        "defaultPitchSemitones",
+        "defaultNormalize",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AudioClipRecord": {
+      "title": "AudioClipRecord",
+      "description": "Persisted metadata and written script for a synthesized Khmer or multilingual audio clip (excludes large raw binary audio).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique clip identifier."
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Clip display title."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 5000,
+          "description": "Written Khmer or English script content."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["single", "dialogue"],
+          "maxLength": 16,
+          "description": "Single-speaker or dual-speaker dialogue synthesis mode."
+        },
+        "voiceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Primary voice profile ID."
+        },
+        "voiceName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Primary voice English name."
+        },
+        "voiceKhmerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Primary voice Khmer name."
+        },
+        "voiceBId": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Optional second speaker voice ID for dialogue mode."
+        },
+        "voiceBName": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Optional second speaker voice name."
+        },
+        "deliveryStyle": {
+          "type": "string",
+          "enum": ["natural", "news", "storytelling", "calm", "energetic", "formal", "dramatic", "whisper"],
+          "maxLength": 32,
+          "description": "Delivery style preset."
+        },
+        "customDirection": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional custom vocal direction."
+        },
+        "speed": {
+          "type": "number",
+          "description": "Speaking speed multiplier (0.75 to 1.35)."
+        },
+        "pitchSemitones": {
+          "type": "number",
+          "description": "Pitch shift in semitones (-4 to 4)."
+        },
+        "normalize": {
+          "type": "boolean",
+          "description": "Broadcast loudness normalization toggle."
+        },
+        "defaultFormat": {
+          "type": "string",
+          "enum": ["mp3", "wav", "ogg", "flac", "m4a"],
+          "maxLength": 10,
+          "description": "Default export format."
+        },
+        "quality": {
+          "type": "string",
+          "enum": ["standard", "studio", "master"],
+          "maxLength": 16,
+          "description": "Export audio quality tier."
+        },
+        "durationSeconds": {
+          "type": "number",
+          "description": "Synthesized clip duration in seconds."
+        },
+        "wavSizeBytes": {
+          "type": "number",
+          "description": "Size of mastered WAV buffer in bytes."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "title",
+        "text",
+        "mode",
+        "voiceId",
+        "voiceName",
+        "voiceKhmerName",
+        "voiceBId",
+        "voiceBName",
+        "deliveryStyle",
+        "customDirection",
+        "speed",
+        "pitchSemitones",
+        "normalize",
+        "defaultFormat",
+        "quality",
+        "durationSeconds",
+        "wavSizeBytes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VideoHistoryRecord": {
+      "title": "VideoHistoryRecord",
+      "description": "Metadata record for an image-to-video animation generated with gemini-omni-1.2-flash (excludes raw video binary).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique video record identifier."
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "jobId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Server video generation job ID."
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "Motion direction prompt."
+        },
+        "aspectRatio": {
+          "type": "string",
+          "enum": ["16:9", "9:16"],
+          "maxLength": 8,
+          "description": "Output video aspect ratio."
+        },
+        "duration": {
+          "type": "string",
+          "enum": ["5s", "8s", "10s"],
+          "maxLength": 8,
+          "description": "Clip duration."
+        },
+        "resolution": {
+          "type": "string",
+          "enum": ["720p", "1080p"],
+          "maxLength": 10,
+          "description": "Output video resolution."
+        },
+        "sourceImageName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Uploaded source image filename."
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": ["video/mp4", "video/webm"],
+          "maxLength": 32,
+          "description": "Video MIME type."
+        },
+        "sizeBytes": {
+          "type": "number",
+          "description": "Generated video file size in bytes."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Model used to generate the video."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "jobId",
+        "prompt",
+        "aspectRatio",
+        "duration",
+        "resolution",
+        "sourceImageName",
+        "mimeType",
+        "sizeBytes",
+        "model",
+        "createdAt"
+      ]
+    },
+    "BookProjectRecord": {
+      "title": "BookProjectRecord",
+      "description": "Persisted AI-assisted children's book project with Khmer/English pages, consistent character sheets, layouts, and compact illustrations.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique book project identifier."
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Book title."
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 220,
+          "description": "Optional book subtitle."
+        },
+        "author": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Book author credit."
+        },
+        "language": {
+          "type": "string",
+          "enum": ["khmer", "english", "bilingual"],
+          "maxLength": 16,
+          "description": "Primary reading language mode."
+        },
+        "ageGroup": {
+          "type": "string",
+          "enum": ["3-5", "6-8", "9-12"],
+          "maxLength": 8,
+          "description": "Target reader age bracket."
+        },
+        "templateId": {
+          "type": "string",
+          "enum": ["classic-storybook", "khmer-folktale", "bilingual-reader", "picture-spread"],
+          "maxLength": 32,
+          "description": "Selected book design template."
+        },
+        "artStyle": {
+          "type": "string",
+          "enum": [
+            "watercolor-storybook",
+            "3d-cartoon",
+            "hand-drawn-storybook",
+            "modern-digital",
+            "khmer-folk-art",
+            "pastel-gouache",
+            "bright-cartoon"
+          ],
+          "maxLength": 32,
+          "description": "Selected illustration art style."
+        },
+        "trimSize": {
+          "type": "string",
+          "enum": ["square-8.5", "a4-landscape", "letter-portrait"],
+          "maxLength": 24,
+          "description": "Page trim size for digital and print PDF export."
+        },
+        "fontScale": {
+          "type": "string",
+          "enum": ["normal", "large", "extra-large"],
+          "maxLength": 16,
+          "description": "Reading text scale."
+        },
+        "storyIdea": {
+          "type": "string",
+          "maxLength": 1200,
+          "description": "Prompt or concept used to generate the story."
+        },
+        "moral": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Story moral or educational takeaway."
+        },
+        "characters": {
+          "type": "array",
+          "description": "Consistent character sheet list (max 8 entries)."
+        },
+        "pages": {
+          "type": "array",
+          "description": "Ordered book pages list (1 to 16 pages)."
+        },
+        "pageCount": {
+          "type": "number",
+          "description": "Total number of pages in the book (1 to 16)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "title",
+        "subtitle",
+        "author",
+        "language",
+        "ageGroup",
+        "templateId",
+        "artStyle",
+        "trimSize",
+        "fontScale",
+        "storyIdea",
+        "moral",
+        "characters",
+        "pages",
+        "pageCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and default Samleng Studio preferences owned strictly by userId."
+    },
+    "/users/{userId}/clips/{clipId}": {
+      "schema": { "$ref": "#/entities/AudioClipRecord" },
+      "description": "User's saved Khmer and multilingual TTS script and audio metadata library."
+    },
+    "/users/{userId}/videos/{videoId}": {
+      "schema": { "$ref": "#/entities/VideoHistoryRecord" },
+      "description": "User's animated image-to-video generation metadata history."
+    },
+    "/users/{userId}/bookProjects/{projectId}": {
+      "schema": { "$ref": "#/entities/BookProjectRecord" },
+      "description": "User's saved AI-assisted children's book design projects."
+    }
+  }
+}

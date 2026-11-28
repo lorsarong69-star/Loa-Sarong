@@ -1,9 +1,21 @@
 import type {
+  DeliveryStyleId,
   DeliveryStyleOption,
   FormatSpec,
   SampleScript,
   VoiceProfile,
 } from '../types/tts';
+
+export const ALL_DELIVERY_STYLE_IDS: DeliveryStyleId[] = [
+  'natural',
+  'news',
+  'storytelling',
+  'calm',
+  'energetic',
+  'formal',
+  'dramatic',
+  'whisper',
+];
 
 export const VOICE_PROFILES: VoiceProfile[] = [
   {
@@ -12,15 +24,16 @@ export const VOICE_PROFILES: VoiceProfile[] = [
     khmerName: 'សុភា',
     gender: 'Female',
     language: 'Khmer',
-    role: 'Broadcast News Anchor',
-    category: ['khmer', 'news'],
+    role: 'Clear Standard Timbre',
+    category: ['khmer', 'female'],
     prebuiltVoice: 'Kore',
-    stylePrompt:
-      'Speak in clear, articulate, native Phnom Penh standard Khmer with the poised, warm, and authoritative cadence of a television news anchor.',
+    voiceIdentityPrompt:
+      'Speak with a clear, articulate native Phnom Penh standard Khmer female vocal timbre and crisp pronunciation.',
+    supportedStyles: ALL_DELIVERY_STYLE_IDS,
     description:
-      'Crisp standard Khmer diction with poised broadcast pacing, ideal for news bulletins, official announcements, and corporate updates.',
+      'Crisp standard Khmer female voice with studio clarity—versatile across news, storytelling, calm, energetic, formal, dramatic, and intimate moods.',
     sampleText:
-      'សួស្តីប្រិយមិត្តអ្នកស្តាប់ជាទីមេត្រី។ នេះគឺជាកម្មវិធីព័ត៌មានប្រចាំថ្ងៃពីស្ទូឌីយោសំឡេង។',
+      'សួស្តីប្រិយមិត្តអ្នកស្តាប់ជាទីមេត្រី។ នេះគឺជាសំឡេងគំរូពីស្ទូឌីយោសំឡេង។',
     accentNote: 'Phnom Penh Standard',
   },
   {
@@ -29,13 +42,14 @@ export const VOICE_PROFILES: VoiceProfile[] = [
     khmerName: 'តារា',
     gender: 'Male',
     language: 'Khmer',
-    role: 'Documentary Narrator',
-    category: ['khmer', 'narration'],
+    role: 'Deep Resonant Baritone',
+    category: ['khmer', 'male'],
     prebuiltVoice: 'Charon',
-    stylePrompt:
-      'Speak in deep, resonant, dignified native Khmer with steady documentary narration pacing and thoughtful pauses at sentence endings.',
+    voiceIdentityPrompt:
+      'Speak with a deep, resonant native Khmer male baritone vocal timbre and clear classical diction.',
+    supportedStyles: ALL_DELIVERY_STYLE_IDS,
     description:
-      'Rich, grounded baritone tailored for historical documentaries, museum audio guides, and long-form Khmer audiobooks.',
+      'Rich, grounded Khmer baritone that adapts smoothly to every delivery style—from formal narration and cinema to upbeat podcasts or calm guides.',
     sampleText:
       'ប្រាសាទអង្គរវត្ត គឺជាសម្បត្តិបេតិកភណ្ឌពិភពលោកដ៏អស្ចារ្យ និងជាមោទនភាពរបស់ប្រជាជនកម្ពុជា។',
     accentNote: 'Classic Khmer Literary',
@@ -46,13 +60,14 @@ export const VOICE_PROFILES: VoiceProfile[] = [
     khmerName: 'បុប្ផា',
     gender: 'Female',
     language: 'Khmer',
-    role: 'Folktale Storyteller',
-    category: ['khmer', 'storytelling', 'narration'],
+    role: 'Warm Lyrical Soprano',
+    category: ['khmer', 'female'],
     prebuiltVoice: 'Zephyr',
-    stylePrompt:
-      'Speak in warm, gentle, expressive native Khmer like a beloved storyteller reading classic Cambodian literature and folktales.',
+    voiceIdentityPrompt:
+      'Speak with a warm, expressive native Khmer female vocal timbre and smooth vowel phrasing.',
+    supportedStyles: ALL_DELIVERY_STYLE_IDS,
     description:
-      'Soft, lyrical female voice with expressive intonation for children’s stories, Khmer folklore, and literary readings.',
+      'Warm, lyrical Khmer female voice equipped for all 8 delivery styles—storytelling, news, energetic vlogs, soft intimate reads, and more.',
     sampleText:
       'កាលពីព្រេងនាយ មានភូមិដ៏ស្រស់ស្អាតមួយនៅជិតមាត់ទន្លេមេគង្គ ដែលពោរពេញដោយសន្តិភាព និងស្នាមញញឹម។',
     accentNote: 'Warm Narrative Khmer',
@@ -63,15 +78,16 @@ export const VOICE_PROFILES: VoiceProfile[] = [
     khmerName: 'វិជ្ជា',
     gender: 'Male',
     language: 'Khmer',
-    role: 'Modern Podcast Host',
-    category: ['khmer', 'conversational'],
+    role: 'Modern Mid-Range Male',
+    category: ['khmer', 'male'],
     prebuiltVoice: 'Puck',
-    stylePrompt:
-      'Speak in lively, natural, upbeat modern Phnom Penh Khmer like a friendly podcast host engaging listeners in conversation.',
+    voiceIdentityPrompt:
+      'Speak with a natural, approachable contemporary Phnom Penh Khmer male vocal timbre.',
+    supportedStyles: ALL_DELIVERY_STYLE_IDS,
     description:
-      'Conversational, upbeat male tone suited for podcasts, YouTube narration, interviews, and tech reviews.',
+      'Contemporary male Khmer voice ready for any mood—switch effortlessly between energetic hosting, broadcast news, dramatic cinema, or soothing narration.',
     sampleText:
-      'សួស្តីអ្នកទាំងអស់គ្នា! សូមស្វាគមន៍មកកាន់កម្មវិធីផតខាសថ្ងៃនេះ ដែលយើងនឹងនិយាយអំពីបច្ចេកវិទ្យាថ្មីៗ។',
+      'សួស្តីអ្នកទាំងអស់គ្នា! សូមស្វាគមន៍មកកាន់កម្មវិធីថ្ងៃនេះ ដែលយើងនឹងនិយាយអំពីបច្ចេកវិទ្យាថ្មីៗ។',
     accentNote: 'Contemporary Phnom Penh',
   },
   {
@@ -80,13 +96,14 @@ export const VOICE_PROFILES: VoiceProfile[] = [
     khmerName: 'សុវណ្ណ',
     gender: 'Male',
     language: 'Khmer',
-    role: 'E-Learning Instructor',
-    category: ['khmer', 'narration'],
+    role: 'Articulate Studio Male',
+    category: ['khmer', 'male'],
     prebuiltVoice: 'Fenrir',
-    stylePrompt:
-      'Speak in clear, patient, well-paced educational Khmer like a university lecturer explaining concepts clearly to students.',
+    voiceIdentityPrompt:
+      'Speak with an articulate, steady native Khmer male vocal timbre and clean syllable clarity.',
+    supportedStyles: ALL_DELIVERY_STYLE_IDS,
     description:
-      'Patient, articulate instructional cadence designed for online courses, training modules, and Khmer language tutorials.',
+      'Well-articulated Khmer male voice supporting all 8 delivery styles—ideal for e-learning, news, formal ceremonies, storytelling, or lively scripts.',
     sampleText:
       'នៅក្នុងមេរៀននេះ យើងនឹងសិក្សាអំពីវិធីសាស្ត្ររៀបចំគម្រោងឱ្យមានប្រសិទ្ធភាពខ្ពស់ និងងាយស្រួលអនុវត្ត។',
     accentNote: 'Clear Academic Khmer',
@@ -97,13 +114,14 @@ export const VOICE_PROFILES: VoiceProfile[] = [
     khmerName: 'ម្លិះ',
     gender: 'Female',
     language: 'Khmer',
-    role: 'Polite IVR & Hospitality',
-    category: ['khmer', 'conversational'],
+    role: 'Bright Polished Female',
+    category: ['khmer', 'female'],
     prebuiltVoice: 'Zephyr',
-    stylePrompt:
-      'Speak in polite, welcoming, smiling native Khmer with crystal-clear articulation suitable for hospitality greetings and customer guidance.',
+    voiceIdentityPrompt:
+      'Speak with a bright, clear, welcoming native Khmer female vocal timbre and crisp articulation.',
+    supportedStyles: ALL_DELIVERY_STYLE_IDS,
     description:
-      'Gracious, clear, courteous Khmer voice built for customer care prompts, banking IVR, hotel welcomes, and app onboarding.',
+      'Gracious, crystal-clear Khmer female voice capable of every delivery style—from polite service and newsroom reads to energetic or soft intimate moods.',
     sampleText:
       'សូមស្វាគមន៍មកកាន់សេវាកម្មអតិថិជនរបស់យើងខ្ញុំ។ សូមចុចលេខមួយសម្រាប់ភាសាខ្មែរ។',
     accentNote: 'Polite Service Khmer',
@@ -114,16 +132,17 @@ export const VOICE_PROFILES: VoiceProfile[] = [
     khmerName: 'រិទ្ធី',
     gender: 'Male',
     language: 'Khmer',
-    role: 'Cinematic Voiceover',
-    category: ['khmer', 'storytelling'],
+    role: 'Bold Bass-Baritone',
+    category: ['khmer', 'male'],
     prebuiltVoice: 'Fenrir',
-    stylePrompt:
-      'Speak in dramatic, commanding, cinematic Khmer with rich vocal gravitas and deliberate phrasing for film trailers and commercials.',
+    voiceIdentityPrompt:
+      'Speak with a bold, full-bodied native Khmer male bass-baritone vocal timbre.',
+    supportedStyles: ALL_DELIVERY_STYLE_IDS,
     description:
-      'Bold, theatrical Khmer delivery with deep resonance for brand films, trailers, and dramatic promotional spots.',
+      'Full-bodied Khmer male voice that performs every style & mood—whether dramatic trailers, calm storytelling, formal remarks, or natural dialogue.',
     sampleText:
       'ដំណើរផ្សងព្រេងថ្មីកំពុងចាប់ផ្តើម។ ត្រៀមខ្លួនសម្រាប់បទពិសោធន៍ដែលអ្នកមិនអាចបំភ្លេចបាន។',
-    accentNote: 'Cinematic Broadcast',
+    accentNote: 'Broadcast Studio Khmer',
   },
   {
     id: 'channary-poetry',
@@ -131,13 +150,14 @@ export const VOICE_PROFILES: VoiceProfile[] = [
     khmerName: 'ចាន់ណារី',
     gender: 'Female',
     language: 'Khmer',
-    role: 'Cultural & Poetic Reciter',
-    category: ['khmer', 'storytelling'],
+    role: 'Melodic Alto Female',
+    category: ['khmer', 'female'],
     prebuiltVoice: 'Kore',
-    stylePrompt:
-      'Speak in graceful, melodic, refined Khmer with measured rhythm and serene elegance suited for Khmer poetry and cultural heritage.',
+    voiceIdentityPrompt:
+      'Speak with a refined, melodic native Khmer female alto vocal timbre and graceful enunciation.',
+    supportedStyles: ALL_DELIVERY_STYLE_IDS,
     description:
-      'Graceful, poised Khmer intonation that honors traditional cadence for poetry, ceremony scripts, and heritage exhibitions.',
+      'Refined Khmer female alto with full versatility across all 8 styles—ceremonial, dramatic, calm, newsroom, storytelling, and energetic delivery.',
     sampleText:
       'ខ្យល់បក់រំភើយលើវាលស្រែពណ៌មាស នាំមកនូវក្លិនផ្កា និងក្តីសង្ឃឹមថ្មីសម្រាប់ថ្ងៃស្អែក។',
     accentNote: 'Refined Cultural Khmer',
@@ -148,13 +168,14 @@ export const VOICE_PROFILES: VoiceProfile[] = [
     khmerName: 'កុសល',
     gender: 'Male',
     language: 'Khmer',
-    role: 'Business & Market Brief',
-    category: ['khmer', 'news'],
+    role: 'Crisp Executive Male',
+    category: ['khmer', 'male'],
     prebuiltVoice: 'Puck',
-    stylePrompt:
-      'Speak in confident, crisp, executive Khmer with brisk, clear phrasing suitable for financial summaries and business presentations.',
+    voiceIdentityPrompt:
+      'Speak with a crisp, confident Phnom Penh Khmer male vocal timbre and clean consonants.',
+    supportedStyles: ALL_DELIVERY_STYLE_IDS,
     description:
-      'Confident, brisk male Khmer tone crafted for executive briefings, market summaries, and product launches.',
+      'Confident Phnom Penh male voice ready for every delivery mood—business briefings, broadcast news, energetic launches, calm reads, or cinema.',
     sampleText:
       'សេដ្ឋកិច្ចឌីជីថលនៅកម្ពុជាកំពុងរីកចម្រើនយ៉ាងឆាប់រហ័ស ជាពិសេសក្នុងវិស័យពាណិជ្ជកម្ម និងសេវាកម្មអនឡាញ។',
     accentNote: 'Executive Phnom Penh',
@@ -165,13 +186,14 @@ export const VOICE_PROFILES: VoiceProfile[] = [
     khmerName: 'ស្រីពេជ្រ',
     gender: 'Female',
     language: 'Khmer',
-    role: 'Social & Vlog Creator',
-    category: ['khmer', 'conversational'],
+    role: 'Youthful Urban Female',
+    category: ['khmer', 'female'],
     prebuiltVoice: 'Zephyr',
-    stylePrompt:
-      'Speak in bright, youthful, expressive modern Khmer with friendly energy suitable for social media videos, lifestyle vlogs, and tutorials.',
+    voiceIdentityPrompt:
+      'Speak with a fresh, youthful contemporary Phnom Penh Khmer female vocal timbre.',
+    supportedStyles: ALL_DELIVERY_STYLE_IDS,
     description:
-      'Energetic, relatable young Khmer voice ideal for short-form social content, travel vlogs, and lifestyle clips.',
+      'Youthful urban Khmer female voice trained for all 8 moods—from energetic vlogs and warm storytelling to crisp news or soft intimate voiceovers.',
     sampleText:
       'សួស្តីមិត្តភក្តិទាំងអស់គ្នា! ថ្ងៃនេះខ្ញុំនឹងនាំអ្នកទៅស្គាល់កន្លែងញ៉ាំអាហារឆ្ងាញ់ៗនៅភ្នំពេញ។',
     accentNote: 'Youthful Urban Khmer',
@@ -182,16 +204,17 @@ export const VOICE_PROFILES: VoiceProfile[] = [
     khmerName: 'ភក្តី',
     gender: 'Male',
     language: 'Khmer',
-    role: 'Mindfulness & Calm Guide',
-    category: ['khmer', 'narration'],
+    role: 'Smooth Warm Male',
+    category: ['khmer', 'male'],
     prebuiltVoice: 'Charon',
-    stylePrompt:
-      'Speak in slow, soothing, peaceful native Khmer with soft breath and gentle pauses for meditation, sleep stories, and relaxation.',
+    voiceIdentityPrompt:
+      'Speak with a smooth, gentle, velvet-warm native Khmer male vocal timbre.',
+    supportedStyles: ALL_DELIVERY_STYLE_IDS,
     description:
-      'Unhurried, calming male voice for guided breathing, wellness audio, and late-evening relaxation recordings.',
+      'Smooth, warm Khmer male voice capable of all 8 delivery styles—calm mindfulness, lively conversation, formal announcements, news, or dramatic reads.',
     sampleText:
       'សូមដកដង្ហើមចូលយឺតៗ ហើយបន្ធូរអារម្មណ៍ទាំងអស់ឱ្យស្ងប់ស្ងាត់នៅពេលនេះ។',
-    accentNote: 'Serene Slow Khmer',
+    accentNote: 'Warm Smooth Khmer',
   },
   {
     id: 'nita-bilingual',
@@ -199,13 +222,14 @@ export const VOICE_PROFILES: VoiceProfile[] = [
     khmerName: 'នីតា',
     gender: 'Female',
     language: 'Khmer & English',
-    role: 'Bilingual Khmer–English Host',
-    category: ['khmer', 'conversational', 'news', 'english'],
+    role: 'Bilingual KH / EN Female',
+    category: ['khmer', 'female', 'bilingual', 'english'],
     prebuiltVoice: 'Kore',
-    stylePrompt:
-      'Speak smoothly and naturally across both native Khmer and fluent international English, pronouncing mixed Khmer-English sentences effortlessly.',
+    voiceIdentityPrompt:
+      'Speak smoothly with a clear bilingual native Khmer and fluent international English female vocal timbre.',
+    supportedStyles: ALL_DELIVERY_STYLE_IDS,
     description:
-      'Seamless bilingual switching between natural Phnom Penh Khmer and crisp English for modern presentations and apps.',
+      'Seamless Khmer–English bilingual voice supporting every delivery style & mood across mixed-language scripts.',
     sampleText:
       'សូមស្វាគមន៍មកកាន់ Samleng Studio។ Welcome to high-definition Khmer and English audio production.',
     accentNote: 'Bilingual KH / EN',
@@ -216,13 +240,14 @@ export const VOICE_PROFILES: VoiceProfile[] = [
     khmerName: 'ក្លារ៉ា',
     gender: 'Female',
     language: 'English',
-    role: 'English Studio Narrator',
-    category: ['english', 'narration', 'news'],
+    role: 'International Studio Female',
+    category: ['english', 'female'],
     prebuiltVoice: 'Kore',
-    stylePrompt:
-      'Speak in warm, polished, neutral international English with studio-grade clarity for narration, explainers, and reports.',
+    voiceIdentityPrompt:
+      'Speak with a polished, clear neutral international English female vocal timbre.',
+    supportedStyles: ALL_DELIVERY_STYLE_IDS,
     description:
-      'Clear, composed international English narrator for global explainer videos, audiobooks, and corporate communications.',
+      'Polished international English female voice versatile across all 8 delivery styles—news, storytelling, energetic, calm, formal, cinema, and whisper.',
     sampleText:
       'Welcome to Samleng Studio. Convert your written scripts into crisp, broadcast-ready audio in seconds.',
     accentNote: 'International English',
@@ -233,13 +258,14 @@ export const VOICE_PROFILES: VoiceProfile[] = [
     khmerName: 'ម៉ាគុស',
     gender: 'Male',
     language: 'English',
-    role: 'English Podcast Narrator',
-    category: ['english', 'conversational', 'narration'],
+    role: 'Warm Studio Male',
+    category: ['english', 'male'],
     prebuiltVoice: 'Charon',
-    stylePrompt:
-      'Speak in relaxed, articulate, deep English with natural conversational rhythm suitable for podcasts and storytelling.',
+    voiceIdentityPrompt:
+      'Speak with a warm, articulate deep international English male vocal timbre.',
+    supportedStyles: ALL_DELIVERY_STYLE_IDS,
     description:
-      'Warm, grounded English male voice built for documentary voiceovers, editorial reads, and podcast intros.',
+      'Grounded English male voice capable of every delivery style & mood—from dramatic narration and newsroom authority to energetic or calm reads.',
     sampleText:
       'Great audio transforms written ideas into something listeners remember long after the recording ends.',
     accentNote: 'Warm Studio English',

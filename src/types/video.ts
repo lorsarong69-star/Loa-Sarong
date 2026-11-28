@@ -6,10 +6,32 @@ export type VideoResolution = '720p' | '1080p';
 
 export type VideoJobStatus = 'processing' | 'completed' | 'failed';
 
+export type ViralMotionDirectionId =
+  | 'custom'
+  | 'tiktok-hook-zoom'
+  | 'asmr-satisfying'
+  | 'street-pov'
+  | 'cinematic-slowmo'
+  | 'product-orbit'
+  | 'fpv-drone'
+  | 'glow-up-transition'
+  | 'viral-story-3d'
+  | 'portrait-alive';
+
+export interface ViralMotionDirection {
+  id: ViralMotionDirectionId;
+  label: string;
+  subtitle: string;
+  recommendedAspect: VideoAspectRatio;
+  directionPrompt: string;
+}
+
 export interface MotionPreset {
   id: string;
   label: string;
   prompt: string;
+  motionDirectionId?: ViralMotionDirectionId;
+  recommendedAspect?: VideoAspectRatio;
 }
 
 export interface UploadedPhoto {

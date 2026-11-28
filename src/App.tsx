@@ -1,8 +1,11 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
-import { KidsBookStudioView } from './components/KidsBookStudioView';
+import { AppShell } from './components/AppShell';
+import { AudiobookPodcastView } from './components/AudiobookPodcastView';
 import { StudioWorkspace } from './components/StudioWorkspace';
-import { TopBar } from './components/TopBar';
 
+const KidsBookStudioView = lazy(() =>
+  import('./components/KidsBookStudioView').then((m) => ({ default: m.KidsBookStudioView })),
+);
 const AudioLibraryView = lazy(() =>
   import('./components/AudioLibraryView').then((m) => ({ default: m.AudioLibraryView })),
 );
@@ -21,6 +24,7 @@ import {
   VOICE_PROFILES,
   getVoiceById,
 } from './data/voices';
+import type { AudioProductionFormat } from './types/audiobook';
 import type { BookProject } from './types/book';
 import type {
   AudioFormat,
@@ -84,7 +88,9 @@ export default function App() {
     getIdToken,
   } = useAuth();
 
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('books');
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('audiobook');
+  const [audiobookLaunchFormat, setAudiobookLaunchFormat] =
+    useState<AudioProductionFormat>('audiobook');
   const [bookProjects, setBookProjects] = useState<BookProject[]>(() => [
     createStarterBookProject(),
   ]);
@@ -455,18 +461,32 @@ export default function App() {
     }
   };
 
-  const handleGenerate = async () => {
-    if (isGenerating) return;
-    const trimmed = scriptText.trim();
+  const synthesizeAndSaveClip = async (params: {
+    title: string;
+    scriptText: string;
+    mode: SynthesisMode;
+    voiceId: string;
+    voiceBId?: string;
+    deliveryStyle: DeliveryStyleId;
+    deliveryStyleB?: DeliveryStyleId;
+    customDirection: string;
+    speed: number;
+    pitchSemitones: number;
+    normalize: boolean;
+  }): Promise<GeneratedClip | null> => {
+    if (isGenerating) return null;
+    const trimmed = params.scriptText.trim();
     if (!trimmed) {
       setErrorMessage('Please enter or paste written content before generating audio.');
       setRetryCooldownSeconds(null);
-      return;
+      return null;
     }
     if (trimmed.length > 5000) {
-      setErrorMessage('Scripts are limited to 5,000 characters per clip. Please shorten or split your text.');
+      setErrorMessage(
+        'Scripts are limited to 5,000 characters per clip. Please shorten or split your text.',
+      );
       setRetryCooldownSeconds(null);
-      return;
+      return null;
     }
 
     stopPreviewAudio();
@@ -480,15 +500,15 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           text: trimmed,
-          mode,
-          voiceId: selectedVoiceId,
-          voiceBId: mode === 'dialogue' ? selectedVoiceBId : undefined,
-          deliveryStyle,
-          deliveryStyleB: mode === 'dialogue' ? deliveryStyleB : undefined,
-          customDirection: customDirection.trim(),
-          speed,
-          pitchSemitones,
-          normalize,
+          mode: params.mode,
+          voiceId: params.voiceId,
+          voiceBId: params.mode === 'dialogue' ? params.voiceBId : undefined,
+          deliveryStyle: params.deliveryStyle,
+          deliveryStyleB: params.mode === 'dialogue' ? params.deliveryStyleB : undefined,
+          customDirection: params.customDirection.trim(),
+          speed: params.speed,
+          pitchSemitones: params.pitchSemitones,
+          normalize: params.normalize,
         }),
       });
 
@@ -503,10 +523,13 @@ export default function App() {
         throw new Error(payload?.error || 'Audio generation failed. Please try again.');
       }
 
-      const voiceA = getVoiceById(selectedVoiceId);
-      const voiceB = mode === 'dialogue' ? getVoiceById(selectedVoiceBId) : undefined;
+      const voiceA = getVoiceById(params.voiceId);
+      const voiceB =
+        params.mode === 'dialogue' && params.voiceBId
+          ? getVoiceById(params.voiceBId)
+          : undefined;
       const clipTitle =
-        title.trim() ||
+        params.title.trim() ||
         `${voiceA.name} (${voiceA.khmerName}) — ${new Date().toLocaleTimeString([], {
           hour: '2-digit',
           minute: '2-digit',
@@ -516,18 +539,18 @@ export default function App() {
         id: `clip-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         title: clipTitle,
         text: trimmed,
-        mode,
+        mode: params.mode,
         voiceId: voiceA.id,
         voiceName: voiceA.name,
         voiceKhmerName: voiceA.khmerName,
         voiceBId: voiceB?.id,
         voiceBName: voiceB?.name,
-        deliveryStyle,
-        deliveryStyleB: mode === 'dialogue' ? deliveryStyleB : undefined,
-        customDirection: customDirection.trim(),
-        speed,
-        pitchSemitones,
-        normalize,
+        deliveryStyle: params.deliveryStyle,
+        deliveryStyleB: params.mode === 'dialogue' ? params.deliveryStyleB : undefined,
+        customDirection: params.customDirection.trim(),
+        speed: params.speed,
+        pitchSemitones: params.pitchSemitones,
+        normalize: params.normalize,
         defaultFormat: selectedFormat,
         quality: selectedQuality,
         durationSeconds: payload.durationSeconds,
@@ -555,13 +578,57 @@ export default function App() {
           // Non-blocking secondary binary backup
         }
       }
+      return newClip;
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : 'Unable to generate audio. Please try again.',
       );
+      return null;
     } finally {
       setIsGenerating(false);
     }
+  };
+
+  const handleGenerate = async () => {
+    await synthesizeAndSaveClip({
+      title,
+      scriptText,
+      mode,
+      voiceId: selectedVoiceId,
+      voiceBId: selectedVoiceBId,
+      deliveryStyle,
+      deliveryStyleB,
+      customDirection,
+      speed,
+      pitchSemitones,
+      normalize,
+    });
+  };
+
+  const handleOpenProductionInVoiceStudio = (params: {
+    title: string;
+    scriptText: string;
+    mode: SynthesisMode;
+    voiceId: string;
+    voiceBId: string;
+    deliveryStyle: DeliveryStyleId;
+    deliveryStyleB: DeliveryStyleId;
+    speed: number;
+    pitchSemitones: number;
+    normalize: boolean;
+  }) => {
+    setTitle(params.title);
+    setScriptText(params.scriptText);
+    setMode(params.mode);
+    setSelectedVoiceId(params.voiceId);
+    setSelectedVoiceBId(params.voiceBId);
+    setDeliveryStyle(params.deliveryStyle);
+    setDeliveryStyleB(params.deliveryStyleB);
+    setSpeed(params.speed);
+    setPitchSemitones(params.pitchSemitones);
+    setNormalize(params.normalize);
+    setErrorMessage(null);
+    setActiveTab('studio');
   };
 
   const handleDownloadFormat = async (
@@ -840,8 +907,13 @@ export default function App() {
   const activeBook = bookProjects.find((p) => p.id === activeBookId) ?? bookProjects[0];
   const activeClip = clips.find((c) => c.id === activeClipId) ?? null;
 
+  const handleStartProduction = (format: AudioProductionFormat) => {
+    setAudiobookLaunchFormat(format);
+    setActiveTab('audiobook');
+  };
+
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+    <>
       <input
         ref={fileInputRef}
         type="file"
@@ -852,50 +924,61 @@ export default function App() {
         tabIndex={-1}
       />
 
-      <TopBar
+      <AppShell
         activeTab={activeTab}
         onSelectTab={setActiveTab}
-        bookCount={bookProjects.length}
+        onStartNewProduction={() => handleStartProduction('audiobook')}
         clipCount={clips.length}
-        videoCount={videos.length}
-        onImportTextClick={() => fileInputRef.current?.click()}
+        voiceCount={VOICE_PROFILES.length}
         user={user}
         authLoading={authLoading}
         signingIn={signingIn}
         onSignIn={() => void signInWithGoogle()}
         onSignOut={() => void signOut()}
-      />
-
-      {authError && (
-        <div
-          role="alert"
-          className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 pt-3"
-        >
-          <div className="flex items-center justify-between gap-3 px-4 py-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
-            <span>{authError}</span>
-            <button
-              type="button"
-              onClick={clearAuthError}
-              className="font-semibold text-red-700 hover:text-red-900"
-            >
-              Dismiss
-            </button>
+      >
+        {authError && (
+          <div
+            role="alert"
+            className="max-w-[1280px] w-full mx-auto px-4 sm:px-6 lg:px-8 pt-4"
+          >
+            <div className="flex items-center justify-between gap-3 px-4 py-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
+              <span>{authError}</span>
+              <button
+                type="button"
+                onClick={clearAuthError}
+                className="font-semibold text-red-700 hover:text-red-900"
+              >
+                Dismiss
+              </button>
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      <main className="flex-1">
-        {activeTab === 'books' && activeBook && (
-          <KidsBookStudioView
-            projects={bookProjects}
-            activeProject={activeBook}
-            isSignedIn={Boolean(user)}
-            onChangeActiveProject={handleChangeActiveBook}
-            onSelectProject={setActiveBookId}
-            onSaveProject={handleSaveBookProject}
-            onCreateNewProject={handleCreateNewBookProject}
-            onDeleteProject={handleDeleteBookProject}
-            onNarrateBookInVoiceStudio={handleNarrateBookInVoiceStudio}
+        {activeTab === 'audiobook' && (
+          <AudiobookPodcastView
+            initialFormat={audiobookLaunchFormat}
+            savedBooks={bookProjects}
+            clips={clips}
+            activeClip={activeClip}
+            onSelectClip={setActiveClipId}
+            isGeneratingAudio={isGenerating}
+            errorMessage={errorMessage}
+            retryCooldownSeconds={retryCooldownSeconds}
+            onDismissError={() => {
+              setErrorMessage(null);
+              setRetryCooldownSeconds(null);
+            }}
+            downloadingFormat={downloadingFormat}
+            selectedFormat={selectedFormat}
+            onFormatChange={setSelectedFormat}
+            selectedQuality={selectedQuality}
+            onQualityChange={setSelectedQuality}
+            previewingVoiceId={previewingVoiceId}
+            loadingPreviewVoiceId={loadingPreviewVoiceId}
+            onPreviewVoice={(id, style) => void handlePreviewVoice(id, style ?? deliveryStyle)}
+            onDownloadFormat={handleDownloadFormat}
+            onGenerateProductionAudio={synthesizeAndSaveClip}
+            onOpenInVoiceStudio={handleOpenProductionInVoiceStudio}
           />
         )}
 
@@ -943,16 +1026,31 @@ export default function App() {
             onPreviewVoice={(id) => void handlePreviewVoice(id, deliveryStyle)}
             onLoadSample={handleLoadSample}
             onOpenFullCatalog={() => setActiveTab('voices')}
+            onImportTextClick={() => fileInputRef.current?.click()}
           />
         )}
 
         <Suspense
           fallback={
-            <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-10 text-sm text-slate-500">
+            <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-10 text-sm text-slate-500">
               Loading workspace...
             </div>
           }
         >
+          {activeTab === 'books' && activeBook && (
+            <KidsBookStudioView
+              projects={bookProjects}
+              activeProject={activeBook}
+              isSignedIn={Boolean(user)}
+              onChangeActiveProject={handleChangeActiveBook}
+              onSelectProject={setActiveBookId}
+              onSaveProject={handleSaveBookProject}
+              onCreateNewProject={handleCreateNewBookProject}
+              onDeleteProject={handleDeleteBookProject}
+              onNarrateBookInVoiceStudio={handleNarrateBookInVoiceStudio}
+            />
+          )}
+
           {activeTab === 'animation' && (
             <VideoAnimatorView
               videos={videos}
@@ -990,7 +1088,7 @@ export default function App() {
               onDownloadClip={handleDownloadFormat}
               onDeleteClip={(id) => void handleDeleteClip(id)}
               onClearAll={() => void handleClearLibrary()}
-              onGoToStudio={() => setActiveTab('studio')}
+              onGoToStudio={() => handleStartProduction('audiobook')}
               selectedQuality={selectedQuality}
             />
           )}
@@ -999,7 +1097,7 @@ export default function App() {
             <FormatGuideView onGoToStudio={() => setActiveTab('studio')} />
           )}
         </Suspense>
-      </main>
-    </div>
+      </AppShell>
+    </>
   );
 }

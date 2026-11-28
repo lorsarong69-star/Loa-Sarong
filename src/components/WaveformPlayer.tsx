@@ -367,13 +367,11 @@ export function WaveformPlayer({
           <span>{formatDuration(duration)}</span>
         </div>
 
-        {/* Multi-format instant download bar */}
-        <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
-          <span className="text-xs font-medium text-slate-600">
-            Download in any format:
-          </span>
-          <div className="flex flex-wrap items-center gap-2">
-            {AUDIO_FORMATS.map((fmt) => {
+        {/* Secondary format export links */}
+        <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="text-slate-500">Other export formats:</span>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {AUDIO_FORMATS.filter((fmt) => fmt.id !== selectedFormat).map((fmt) => {
               const isConverting = downloadingFormat === fmt.id;
               return (
                 <button
@@ -381,11 +379,7 @@ export function WaveformPlayer({
                   type="button"
                   disabled={downloadingFormat !== null}
                   onClick={() => void onDownloadFormat(clip, fmt.id, selectedQuality)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
-                    fmt.id === selectedFormat
-                      ? 'border-blue-700 bg-blue-50 text-blue-800 hover:bg-blue-100'
-                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
-                  }`}
+                  className="inline-flex items-center gap-1 py-1 text-xs font-medium text-slate-600 hover:text-blue-700 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 rounded"
                 >
                   {isConverting ? (
                     <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />

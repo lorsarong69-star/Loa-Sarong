@@ -13,11 +13,9 @@ interface VoiceSidebarProps {
   onOpenFullCatalog: () => void;
 }
 
-const FILTER_TABS: Array<{ id: VoiceCategory; label: string }> = [
+const FILTER_TABS: Array<{ id: Extract<VoiceCategory, 'all' | 'khmer' | 'bilingual' | 'english'>; label: string }> = [
   { id: 'all', label: 'All' },
   { id: 'khmer', label: 'Khmer' },
-  { id: 'female', label: 'Female' },
-  { id: 'male', label: 'Male' },
   { id: 'bilingual', label: 'Bilingual' },
   { id: 'english', label: 'English' },
 ];
@@ -33,7 +31,7 @@ export function VoiceSidebar({
   onOpenFullCatalog,
 }: VoiceSidebarProps) {
   const [searchQuery, setSearchQuery] = useState('');
-  const [category, setCategory] = useState<VoiceCategory>('all');
+  const [category, setCategory] = useState<'all' | 'khmer' | 'bilingual' | 'english'>('all');
 
   const filteredVoices = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -54,19 +52,19 @@ export function VoiceSidebar({
   return (
     <aside
       aria-label="Voice library selector"
-      className="bg-white border border-slate-200 rounded-xl flex flex-col lg:h-[calc(100vh-112px)] lg:sticky lg:top-20 overflow-hidden"
+      className="bg-white border border-slate-200 rounded-xl flex flex-col xl:h-[calc(100vh-104px)] xl:sticky xl:top-20 overflow-hidden"
     >
       <div className="p-4 border-b border-slate-200 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-slate-900">
-            Sound &amp; Voice Options
+            Voice Selector
           </h2>
           <button
             type="button"
             onClick={onOpenFullCatalog}
-            className="text-xs font-medium text-blue-700 hover:text-blue-800 whitespace-nowrap shrink-0"
+            className="text-xs font-semibold text-blue-700 hover:text-blue-800 whitespace-nowrap shrink-0"
           >
-            Browse all ({voices.length})
+            Full catalog ({voices.length})
           </button>
         </div>
 
@@ -81,14 +79,14 @@ export function VoiceSidebar({
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search Khmer or English voices..."
             aria-label="Search voices"
-            className="w-full pl-9 pr-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
+            className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
           />
         </div>
 
         <div
           role="tablist"
           aria-label="Voice category filter"
-          className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-lg"
+          className="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-lg"
         >
           {FILTER_TABS.map((tab) => {
             const active = category === tab.id;
@@ -99,7 +97,7 @@ export function VoiceSidebar({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setCategory(tab.id)}
-                className={`px-2 py-1.5 text-xs font-medium rounded-md text-center transition-colors whitespace-nowrap ${
+                className={`px-1.5 py-1.5 text-xs font-medium rounded-md text-center transition-colors whitespace-nowrap ${
                   active
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -112,8 +110,7 @@ export function VoiceSidebar({
         </div>
 
         <p className="text-[11px] text-slate-500">
-          Every voice supports all 8 Delivery Styles &amp; Moods · Previewing in{' '}
-          <span className="font-medium text-slate-700">{activeStyleLabel}</span>
+          Previewing in <span className="font-medium text-slate-700">{activeStyleLabel}</span> style
         </p>
       </div>
 

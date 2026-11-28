@@ -5,9 +5,7 @@ import type { WorkspaceTab } from '../types/tts';
 interface TopBarProps {
   activeTab: WorkspaceTab;
   onSelectTab: (tab: WorkspaceTab) => void;
-  bookCount: number;
   clipCount: number;
-  videoCount: number;
   onImportTextClick: () => void;
   user: User | null;
   authLoading: boolean;
@@ -17,7 +15,7 @@ interface TopBarProps {
 }
 
 const NAV_ITEMS: Array<{ id: WorkspaceTab; label: string; mobileLabel: string }> = [
-  { id: 'books', label: "Kids' Book Design", mobileLabel: 'Books' },
+  { id: 'audiobook', label: 'Audiobook & Podcast', mobileLabel: 'Audiobook' },
   { id: 'studio', label: 'Voice Studio', mobileLabel: 'Voice' },
   { id: 'voices', label: 'Khmer Voices', mobileLabel: 'Voices' },
   { id: 'library', label: 'Audio Library', mobileLabel: 'Library' },
@@ -27,7 +25,6 @@ const NAV_ITEMS: Array<{ id: WorkspaceTab; label: string; mobileLabel: string }>
 export function TopBar({
   activeTab,
   onSelectTab,
-  bookCount,
   clipCount,
   onImportTextClick,
   user,
@@ -44,7 +41,7 @@ export function TopBar({
         {/* Zone 1: Single text element brand wordmark */}
         <button
           type="button"
-          onClick={() => onSelectTab('books')}
+          onClick={() => onSelectTab('audiobook')}
           className="text-base sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-700 rounded"
         >
           Samleng Studio
@@ -71,7 +68,6 @@ export function TopBar({
               >
                 <span>
                   {item.label}
-                  {item.id === 'books' && bookCount > 1 ? ` (${bookCount})` : ''}
                   {item.id === 'library' && clipCount > 0 ? ` (${clipCount})` : ''}
                 </span>
                 {isActive && (

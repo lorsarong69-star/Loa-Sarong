@@ -5,6 +5,7 @@ import {
   Eraser,
   Loader2,
   SlidersHorizontal,
+  Upload,
   Users,
   User,
   Volume2,
@@ -78,6 +79,7 @@ interface StudioWorkspaceProps {
   onPreviewVoice: (voiceId: string) => void;
   onLoadSample: (sample: SampleScript) => void;
   onOpenFullCatalog: () => void;
+  onImportTextClick: () => void;
 }
 
 const VOCAL_CUES = [
@@ -128,6 +130,7 @@ export function StudioWorkspace({
   onPreviewVoice,
   onLoadSample,
   onOpenFullCatalog,
+  onImportTextClick,
 }: StudioWorkspaceProps) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const voiceA = getVoiceById(selectedVoiceId);
@@ -155,8 +158,8 @@ export function StudioWorkspace({
   };
 
   return (
-    <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-5 sm:py-6">
-      <div className="grid grid-cols-1 lg:grid-cols-[336px_minmax(0,1fr)] gap-6 items-start">
+    <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
+      <div className="grid grid-cols-1 xl:grid-cols-[316px_minmax(0,1fr)] gap-5 items-start">
         {/* Left Sidebar: Khmer & Multilingual Voice Browser */}
         <VoiceSidebar
           voices={VOICE_PROFILES}
@@ -238,6 +241,15 @@ export function StudioWorkspace({
                     ))}
                   </select>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={onImportTextClick}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Upload className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                  <span>Import .txt</span>
+                </button>
 
                 <button
                   type="button"

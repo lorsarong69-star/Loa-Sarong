@@ -8,23 +8,23 @@ export function FormatGuideView({ onGoToStudio }: FormatGuideViewProps) {
   const khmerVoiceCount = VOICE_PROFILES.filter((v) => v.category.includes('khmer')).length;
 
   return (
-    <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-6 space-y-8">
+    <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-slate-200 pb-5">
-        <div>
+        <div className="space-y-1">
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            Audio Formats &amp; Khmer Scripting Guide
+            Format Guide &amp; Khmer Scripting
           </h1>
-          <p className="mt-1 text-sm text-slate-600 max-w-2xl">
-            Every clip is synthesized as uncompressed studio audio and transcoded on demand so you can export the exact codec your workflow requires.
+          <p className="text-sm text-slate-600 max-w-2xl">
+            Every recording is synthesized as uncompressed studio audio and transcoded on demand so you can export the exact codec your workflow requires.
           </p>
         </div>
 
         <button
           type="button"
           onClick={onGoToStudio}
-          className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
+          className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
         >
-          Back to Studio
+          Open Voice Studio
         </button>
       </div>
 

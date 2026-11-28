@@ -14,12 +14,10 @@ interface VoiceCatalogViewProps {
   onUseVoiceInStudio: (voiceId: string, style?: DeliveryStyleId) => void;
 }
 
-const CATEGORIES: Array<{ id: VoiceCategory; label: string }> = [
-  { id: 'all', label: 'All Voices' },
-  { id: 'khmer', label: 'Khmer Native' },
-  { id: 'female', label: 'Female Voices' },
-  { id: 'male', label: 'Male Voices' },
-  { id: 'bilingual', label: 'Bilingual KH / EN' },
+const LANGUAGE_FILTERS: Array<{ id: Extract<VoiceCategory, 'all' | 'khmer' | 'bilingual' | 'english'>; label: string }> = [
+  { id: 'all', label: 'All Languages' },
+  { id: 'khmer', label: 'Khmer' },
+  { id: 'bilingual', label: 'Bilingual' },
   { id: 'english', label: 'English' },
 ];
 
@@ -34,7 +32,7 @@ export function VoiceCatalogView({
   onUseVoiceInStudio,
 }: VoiceCatalogViewProps) {
   const [search, setSearch] = useState('');
-  const [category, setCategory] = useState<VoiceCategory>('all');
+  const [languageFilter, setLanguageFilter] = useState<'all' | 'khmer' | 'bilingual' | 'english'>('all');
   const [genderFilter, setGenderFilter] = useState<'all' | 'Female' | 'Male'>('all');
 
   const activeStyle = getDeliveryStyleById(selectedDeliveryStyle);
@@ -42,49 +40,84 @@ export function VoiceCatalogView({
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return voices.filter((voice) => {
-      if (category !== 'all' && !voice.category.includes(category)) return false;
+      if (languageFilter !== 'all' && !voice.category.includes(languageFilter)) return false;
       if (genderFilter !== 'all' && voice.gender !== genderFilter) return false;
       if (!q) return true;
       return (
         voice.name.toLowerCase().includes(q) ||
         voice.khmerName.includes(q) ||
         voice.role.toLowerCase().includes(q) ||
-        voice.description.toLowerCase().includes(q)
+        voice.description.toLowerCase().includes(q) ||
+        voice.accentNote.toLowerCase().includes(q)
       );
     });
-  }, [voices, search, category, genderFilter]);
+  }, [voices, search, languageFilter, genderFilter]);
 
   return (
-    <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-6 space-y-6">
+    <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+      {/* Header */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-slate-200 pb-5">
-        <div>
+        <div className="space-y-1">
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            Khmer &amp; Multilingual Voice Library
+            Voice Catalog
           </h1>
-          <p className="mt-1 text-sm text-slate-600 max-w-2xl">
-            Every one of our {voices.length} studio voices performs all {DELIVERY_STYLES.length} Delivery Styles &amp; Moods—choose any mood below to audition or launch directly in Studio.
+          <p className="text-sm text-slate-600 max-w-2xl">
+            Audition all {voices.length} Khmer, bilingual, and English studio voices across {DELIVERY_STYLES.length} delivery styles before casting them in your production.
           </p>
         </div>
 
+        {/* Global Audition Style Selector */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          <label
+            htmlFor="catalog-delivery-style-select"
+            className="text-xs font-semibold text-slate-700 whitespace-nowrap"
+          >
+            Audition Style:
+          </label>
+          <select
+            id="catalog-delivery-style-select"
+            value={selectedDeliveryStyle}
+            onChange={(e) => onSelectDeliveryStyle(e.target.value as DeliveryStyleId)}
+            className="text-xs font-semibold text-slate-900 bg-white border border-slate-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
+          >
+            {DELIVERY_STYLES.map((style) => (
+              <option key={style.id} value={style.id}>
+                {style.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {/* Unified Filter Bar (No Duplicate Gender/Category Filters) */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="relative">
-            <Search
-              className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search voices..."
-              aria-label="Search voice catalog"
-              className="pl-9 pr-3 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700 w-56"
-            />
+          <div
+            role="tablist"
+            aria-label="Filter voices by language"
+            className="inline-flex p-1 bg-slate-200/70 rounded-lg"
+          >
+            {LANGUAGE_FILTERS.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                role="tab"
+                aria-selected={languageFilter === cat.id}
+                onClick={() => setLanguageFilter(cat.id)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  languageFilter === cat.id
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {cat.label}
+              </button>
+            ))}
           </div>
 
           <div
             role="radiogroup"
-            aria-label="Filter by gender"
+            aria-label="Filter voices by gender"
             className="inline-flex p-1 bg-slate-200/70 rounded-lg"
           >
             {(['all', 'Female', 'Male'] as const).map((g) => (
@@ -100,75 +133,43 @@ export function VoiceCatalogView({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {g === 'all' ? 'All' : g}
+                {g === 'all' ? 'All Genders' : g}
               </button>
             ))}
           </div>
         </div>
-      </div>
 
-      {/* Category Filter + Universal Delivery Style & Mood Audition Selector */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div
-          role="tablist"
-          aria-label="Voice catalog categories"
-          className="flex flex-wrap gap-1.5 p-1 bg-slate-100 rounded-lg w-fit"
-        >
-          {CATEGORIES.map((cat) => (
-            <button
-              key={cat.id}
-              type="button"
-              role="tab"
-              aria-selected={category === cat.id}
-              onClick={() => setCategory(cat.id)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                category === cat.id
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {cat.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex items-center gap-2.5 bg-white border border-slate-200 rounded-lg px-3 py-1.5">
-          <label
-            htmlFor="catalog-delivery-style-select"
-            className="text-xs font-semibold text-slate-700 whitespace-nowrap"
-          >
-            Audition Style &amp; Mood:
-          </label>
-          <select
-            id="catalog-delivery-style-select"
-            value={selectedDeliveryStyle}
-            onChange={(e) => onSelectDeliveryStyle(e.target.value as DeliveryStyleId)}
-            className="text-xs font-medium text-blue-800 bg-blue-50/70 border border-blue-200 rounded-md px-2.5 py-1 focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
-          >
-            {DELIVERY_STYLES.map((style) => (
-              <option key={style.id} value={style.id}>
-                {style.label}
-              </option>
-            ))}
-          </select>
+        <div className="relative w-full lg:w-64">
+          <Search
+            className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search voice name or role..."
+            aria-label="Search voice catalog"
+            className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
+          />
         </div>
       </div>
 
-      {/* Voices Grid */}
+      {/* Clean Voice Grid */}
       {filtered.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-2">
+        <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-2.5">
           <p className="text-base font-semibold text-slate-900">No voices match these filters</p>
           <p className="text-sm text-slate-500">
-            Adjust your search query or reset filters to explore all {voices.length} sound profiles.
+            Adjust your search query or reset filters to browse all {voices.length} studio voices.
           </p>
           <button
             type="button"
             onClick={() => {
               setSearch('');
-              setCategory('all');
+              setLanguageFilter('all');
               setGenderFilter('all');
             }}
-            className="mt-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+            className="mt-1 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors"
           >
             Reset Filters
           </button>
@@ -189,10 +190,10 @@ export function VoiceCatalogView({
               >
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-3">
-                    <div>
+                    <div className="min-w-0">
                       <h2 className="text-base font-semibold text-slate-900 flex items-baseline gap-2">
-                        <span>{voice.name}</span>
-                        <span className="font-khmer text-sm font-medium text-slate-600">
+                        <span className="truncate">{voice.name}</span>
+                        <span className="font-khmer text-sm font-medium text-slate-500 shrink-0">
                           {voice.khmerName}
                         </span>
                       </h2>
@@ -214,7 +215,7 @@ export function VoiceCatalogView({
                           ? `Stop ${voice.name} voice preview`
                           : `Preview ${voice.name} voice in ${activeStyle.label} style`
                       }
-                      title={`Audition ${voice.name} in ${activeStyle.label} style`}
+                      title={`Audition ${voice.name} (${activeStyle.label})`}
                       className={`w-10 h-10 rounded-lg border flex items-center justify-center shrink-0 transition-colors ${
                         isPlaying
                           ? 'bg-blue-700 text-white border-blue-700'
@@ -231,43 +232,19 @@ export function VoiceCatalogView({
                     </button>
                   </div>
 
-                  <p className="text-xs font-medium text-slate-800">{voice.role}</p>
-                  <p className="text-xs text-slate-600 leading-relaxed">{voice.description}</p>
-
-                  {/* Every person supports all 8 Delivery Styles & Moods */}
-                  <div className="pt-2 border-t border-slate-100 space-y-1.5">
-                    <span className="block text-[11px] font-medium text-slate-500">
-                      Delivery Styles &amp; Moods (All {DELIVERY_STYLES.length} skills)
-                    </span>
-                    <div className="flex flex-wrap gap-1">
-                      {DELIVERY_STYLES.map((style) => {
-                        const isStyleActive = style.id === selectedDeliveryStyle;
-                        return (
-                          <button
-                            key={style.id}
-                            type="button"
-                            onClick={() => onSelectDeliveryStyle(style.id)}
-                            className={`px-2 py-0.5 text-[11px] rounded border transition-colors ${
-                              isStyleActive
-                                ? 'bg-blue-50 text-blue-800 border-blue-200 font-semibold'
-                                : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-slate-300 hover:text-slate-900'
-                            }`}
-                          >
-                            {style.label}
-                          </button>
-                        );
-                      })}
-                    </div>
+                  <div className="space-y-1">
+                    <p className="text-xs font-semibold text-slate-800">{voice.role}</p>
+                    <p className="text-xs text-slate-600 leading-relaxed">{voice.description}</p>
                   </div>
 
-                  <p className="text-xs font-khmer text-slate-500 pt-2 border-t border-slate-100 leading-relaxed">
+                  <p className="text-xs font-khmer text-slate-500 pt-2.5 border-t border-slate-100 leading-relaxed line-clamp-2">
                     “{voice.sampleText}”
                   </p>
                 </div>
 
-                <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-100">
+                <div className="flex items-center justify-between gap-3 pt-3 border-t border-slate-100">
                   <span className="text-xs text-slate-500 truncate">
-                    {isSelected ? `Active · ${activeStyle.label}` : `Ready · ${activeStyle.label}`}
+                    {isSelected ? `Selected · ${activeStyle.label}` : `Supports all ${DELIVERY_STYLES.length} styles`}
                   </span>
                   <button
                     type="button"

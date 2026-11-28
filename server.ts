@@ -50,6 +50,22 @@ import {
   svgToDataUrl,
 } from './src/utils/bookUtils.ts';
 import {
+  MAX_AUDIO_SCRIPT_CHARS,
+  buildAudiobookScriptFromChapters,
+  buildPodcastScriptFromTurns,
+  mapToneToDeliveryStyle,
+  validateAudioConvertInput,
+} from './src/utils/audiobookUtils.ts';
+import {
+  MAX_WHOLE_BOOK_FILE_BYTES,
+  MAX_WHOLE_BOOK_TEXT_CHARS,
+  buildUploadedWholeBook,
+  detectBookFileFormat,
+  stripHtmlToCleanText,
+  validateBookMagicBytes,
+} from './src/utils/wholeBookParser.ts';
+import type { UploadedBookFileFormat } from './src/types/audiobook.ts';
+import {
   clearUserAudioClips,
   deleteUserAudioClip,
   deleteUserVideoRecord,
@@ -390,6 +406,301 @@ async function runFfmpegTranscode(options: {
   } finally {
     await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
   }
+}
+
+async function runFfmpegMergeChapters(options: {
+  wavBuffers: Buffer[];
+  format: AudioFormat;
+  quality: AudioQuality;
+  pauseSeconds?: number;
+}): Promise<Buffer> {
+  const { wavBuffers, format, quality, pauseSeconds = 1.2 } = options;
+  const clampedPause = Math.min(3, Math.max(0, pauseSeconds));
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'samleng-merge-'));
+
+  try {
+    const normalizedPaths: string[] = [];
+    for (let i = 0; i < wavBuffers.length; i++) {
+      const rawPath = path.join(tempDir, `raw_${i}.wav`);
+      const normPath = path.join(tempDir, `norm_${i}.wav`);
+      await fs.writeFile(rawPath, wavBuffers[i]);
+      // Standardize every chapter WAV to identical PCM format (44.1kHz mono s16le) so concat is seamless
+      await execFileAsync(
+        'ffmpeg',
+        [
+          '-y',
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-i',
+          rawPath,
+          '-ac',
+          '1',
+          '-ar',
+          '44100',
+          '-c:a',
+          'pcm_s16le',
+          normPath,
+        ],
+        { timeout: 30000 },
+      );
+      normalizedPaths.push(normPath);
+    }
+
+    let pausePath: string | null = null;
+    if (clampedPause > 0 && normalizedPaths.length > 1) {
+      pausePath = path.join(tempDir, 'pause.wav');
+      await execFileAsync(
+        'ffmpeg',
+        [
+          '-y',
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-f',
+          'lavfi',
+          '-i',
+          'anullsrc=channel_layout=mono:sample_rate=44100',
+          '-t',
+          clampedPause.toFixed(2),
+          '-c:a',
+          'pcm_s16le',
+          pausePath,
+        ],
+        { timeout: 15000 },
+      );
+    }
+
+    const concatEntries: string[] = [];
+    for (let i = 0; i < normalizedPaths.length; i++) {
+      concatEntries.push(`file '${normalizedPaths[i].replace(/'/g, "'\\''")}'`);
+      if (pausePath && i < normalizedPaths.length - 1) {
+        concatEntries.push(`file '${pausePath.replace(/'/g, "'\\''")}'`);
+      }
+    }
+
+    const concatListPath = path.join(tempDir, 'concat.txt');
+    const outputPath = path.join(tempDir, `merged.${format}`);
+    await fs.writeFile(concatListPath, concatEntries.join('\n'), 'utf8');
+
+    const args: string[] = [
+      '-y',
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-f',
+      'concat',
+      '-safe',
+      '0',
+      '-i',
+      concatListPath,
+    ];
+
+    switch (format) {
+      case 'mp3': {
+        const bitrate = quality === 'master' ? '320k' : quality === 'studio' ? '192k' : '128k';
+        args.push('-c:a', 'libmp3lame', '-b:a', bitrate, '-ar', '44100');
+        break;
+      }
+      case 'wav': {
+        const rate = quality === 'master' ? '48000' : quality === 'studio' ? '44100' : '24000';
+        args.push('-c:a', 'pcm_s16le', '-ar', rate);
+        break;
+      }
+      case 'ogg': {
+        const q = quality === 'master' ? '8' : quality === 'studio' ? '6' : '4';
+        args.push('-c:a', 'libvorbis', '-q:a', q, '-ar', '44100');
+        break;
+      }
+      case 'flac': {
+        const rate = quality === 'master' ? '48000' : quality === 'studio' ? '44100' : '24000';
+        args.push('-c:a', 'flac', '-ar', rate);
+        break;
+      }
+      case 'm4a': {
+        const bitrate = quality === 'master' ? '256k' : quality === 'studio' ? '192k' : '128k';
+        args.push('-c:a', 'aac', '-b:a', bitrate, '-ar', '44100', '-movflags', '+faststart');
+        break;
+      }
+    }
+
+    args.push(outputPath);
+    await execFileAsync('ffmpeg', args, { timeout: 90000 });
+    return await fs.readFile(outputPath);
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+const MAX_EPUB_ZIP_ENTRIES = 400;
+const MAX_EPUB_UNCOMPRESSED_CHARS = 2_000_000;
+
+async function extractWholeBookFromBuffer(
+  format: UploadedBookFileFormat,
+  buffer: Buffer,
+): Promise<{ text: string; extractedTitle?: string; truncated: boolean }> {
+  if (format === 'txt' || format === 'md') {
+    const raw = buffer.toString('utf8');
+    const truncated = raw.length > MAX_WHOLE_BOOK_TEXT_CHARS;
+    return {
+      text: truncated ? raw.slice(0, MAX_WHOLE_BOOK_TEXT_CHARS) : raw,
+      truncated,
+    };
+  }
+
+  if (format === 'pdf') {
+    const { extractText, getDocumentProxy } = await import('unpdf');
+    const pdf = await getDocumentProxy(new Uint8Array(buffer));
+    let extractedTitle: string | undefined;
+    try {
+      const meta = await pdf.getMetadata();
+      const infoTitle = (meta?.info as Record<string, unknown> | undefined)?.Title;
+      if (typeof infoTitle === 'string' && infoTitle.trim().length >= 2) {
+        extractedTitle = infoTitle.trim();
+      }
+    } catch {
+      // Optional metadata
+    }
+    const { text: pages } = await extractText(pdf, { mergePages: false });
+    const joined = Array.isArray(pages)
+      ? pages.map((p) => String(p).trim()).filter(Boolean).join('\n\n')
+      : String(pages || '');
+    const truncated = joined.length > MAX_WHOLE_BOOK_TEXT_CHARS;
+    return {
+      text: truncated ? joined.slice(0, MAX_WHOLE_BOOK_TEXT_CHARS) : joined,
+      extractedTitle,
+      truncated,
+    };
+  }
+
+  if (format === 'docx') {
+    const mammothMod = await import('mammoth');
+    const mammoth = mammothMod.default ?? mammothMod;
+    const result = await mammoth.extractRawText({ buffer });
+    const raw = (result?.value || '').trim();
+    const truncated = raw.length > MAX_WHOLE_BOOK_TEXT_CHARS;
+    return {
+      text: truncated ? raw.slice(0, MAX_WHOLE_BOOK_TEXT_CHARS) : raw,
+      truncated,
+    };
+  }
+
+  // EPUB extraction strictly in memory via JSZip with entry & decompressed size bounds
+  const JSZipMod = await import('jszip');
+  const JSZip = JSZipMod.default ?? JSZipMod;
+  const zip = await JSZip.loadAsync(buffer);
+  const allEntryNames = Object.keys(zip.files);
+  if (allEntryNames.length > MAX_EPUB_ZIP_ENTRIES) {
+    throw new Error('This EPUB archive contains too many internal files to process safely.');
+  }
+
+  const normalizeZipPath = (baseDir: string, href: string): string => {
+    const cleanHref = decodeURIComponent(href.split('#')[0]).replace(/^\/+/, '');
+    const joined = baseDir ? `${baseDir}/${cleanHref}` : cleanHref;
+    const parts: string[] = [];
+    for (const seg of joined.split('/')) {
+      if (!seg || seg === '.') continue;
+      if (seg === '..') {
+        parts.pop();
+      } else {
+        parts.push(seg);
+      }
+    }
+    return parts.join('/');
+  };
+
+  let extractedTitle: string | undefined;
+  let orderedContentPaths: string[] = [];
+
+  try {
+    const containerEntry = zip.file('META-INF/container.xml');
+    if (containerEntry) {
+      const containerXml = await containerEntry.async('string');
+      const opfMatch = containerXml.match(/full-path\s*=\s*["']([^"']+)["']/i);
+      if (opfMatch?.[1]) {
+        const opfPath = normalizeZipPath('', opfMatch[1]);
+        const opfEntry = zip.file(opfPath);
+        if (opfEntry) {
+          const opfXml = await opfEntry.async('string');
+          const titleMatch = opfXml.match(/<dc:title[^>]*>([\s\S]*?)<\/dc:title>/i);
+          if (titleMatch?.[1]) {
+            const cleanTitle = stripHtmlToCleanText(titleMatch[1]);
+            if (cleanTitle.length >= 2) {
+              extractedTitle = cleanTitle;
+            }
+          }
+
+          const opfDir = opfPath.includes('/') ? opfPath.slice(0, opfPath.lastIndexOf('/')) : '';
+          const manifestById = new Map<string, string>();
+          const itemMatches = opfXml.matchAll(/<item\b([^>]+?)\/?>/gi);
+          for (const match of itemMatches) {
+            const attrs = match[1];
+            const idMatch = attrs.match(/\bid\s*=\s*["']([^"']+)["']/i);
+            const hrefMatch = attrs.match(/\bhref\s*=\s*["']([^"']+)["']/i);
+            const mediaMatch = attrs.match(/\bmedia-type\s*=\s*["']([^"']+)["']/i);
+            if (
+              idMatch?.[1] &&
+              hrefMatch?.[1] &&
+              (!mediaMatch?.[1] || /html|xml/i.test(mediaMatch[1]))
+            ) {
+              manifestById.set(idMatch[1], normalizeZipPath(opfDir, hrefMatch[1]));
+            }
+          }
+
+          const spineMatches = opfXml.matchAll(/<itemref\b([^>]+?)\/?>/gi);
+          for (const match of spineMatches) {
+            const idrefMatch = match[1].match(/\bidref\s*=\s*["']([^"']+)["']/i);
+            if (idrefMatch?.[1]) {
+              const target = manifestById.get(idrefMatch[1]);
+              if (target && /\.(xhtml|html|htm)$/i.test(target)) {
+                orderedContentPaths.push(target);
+              }
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Fall back to sorted HTML entries below
+  }
+
+  if (orderedContentPaths.length === 0) {
+    orderedContentPaths = allEntryNames
+      .filter((name) => !zip.files[name].dir && /\.(xhtml|html|htm)$/i.test(name))
+      .sort((a, b) => a.localeCompare(b));
+  }
+
+  const sections: string[] = [];
+  let totalRawChars = 0;
+  let totalCleanChars = 0;
+  let truncated = false;
+
+  for (const entryPath of orderedContentPaths) {
+    const entry = zip.file(entryPath);
+    if (!entry || entry.dir) continue;
+    const html = await entry.async('string');
+    totalRawChars += html.length;
+    if (totalRawChars > MAX_EPUB_UNCOMPRESSED_CHARS) {
+      truncated = true;
+      break;
+    }
+    const cleaned = stripHtmlToCleanText(html);
+    if (!cleaned || cleaned.length < 15) continue;
+    sections.push(cleaned);
+    totalCleanChars += cleaned.length + 2;
+    if (totalCleanChars >= MAX_WHOLE_BOOK_TEXT_CHARS) {
+      truncated = true;
+      break;
+    }
+  }
+
+  const joined = sections.join('\n\n');
+  const finalTruncated = truncated || joined.length > MAX_WHOLE_BOOK_TEXT_CHARS;
+  return {
+    text: finalTruncated ? joined.slice(0, MAX_WHOLE_BOOK_TEXT_CHARS) : joined,
+    extractedTitle,
+    truncated: finalTruncated,
+  };
 }
 
 function isRateLimitError(err: unknown): boolean {
@@ -1089,6 +1400,80 @@ async function startServer() {
     }
   });
 
+  app.post('/api/audio/merge', async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const rawList = Array.isArray(body.wavBase64List) ? body.wavBase64List : [];
+      if (rawList.length < 2) {
+        return res.status(400).json({
+          error: 'At least 2 recorded chapters are required to merge into a full audiobook.',
+        });
+      }
+      if (rawList.length > 120) {
+        return res.status(400).json({
+          error: 'You can merge up to 120 chapters per full audiobook export.',
+        });
+      }
+
+      const wavBuffers: Buffer[] = [];
+      let totalInputBytes = 0;
+      for (let i = 0; i < rawList.length; i++) {
+        const b64 = typeof rawList[i] === 'string' ? rawList[i] : '';
+        if (!b64) {
+          return res.status(400).json({ error: `Chapter ${i + 1} audio data is missing.` });
+        }
+        const buf = Buffer.from(b64, 'base64');
+        if (buf.length < 44) {
+          return res.status(400).json({ error: `Chapter ${i + 1} audio buffer is invalid.` });
+        }
+        totalInputBytes += buf.length;
+        if (totalInputBytes > 40 * 1024 * 1024) {
+          return res.status(413).json({
+            error: 'Combined chapter audio exceeds the 40 MB merge limit. Export chapters in parts.',
+          });
+        }
+        wavBuffers.push(buf);
+      }
+
+      const validFormats: AudioFormat[] = ['mp3', 'wav', 'ogg', 'flac', 'm4a'];
+      const requestedFormat = typeof body.format === 'string' ? body.format.toLowerCase() : 'mp3';
+      const format: AudioFormat = validFormats.includes(requestedFormat as AudioFormat)
+        ? (requestedFormat as AudioFormat)
+        : 'mp3';
+
+      const validQualities: AudioQuality[] = ['standard', 'studio', 'master'];
+      const requestedQuality = typeof body.quality === 'string' ? body.quality.toLowerCase() : 'studio';
+      const quality: AudioQuality = validQualities.includes(requestedQuality as AudioQuality)
+        ? (requestedQuality as AudioQuality)
+        : 'studio';
+
+      const pauseSeconds = Number.isFinite(Number(body.pauseSeconds))
+        ? Number(body.pauseSeconds)
+        : 1.2;
+      const title =
+        typeof body.title === 'string' && body.title.trim()
+          ? body.title.trim()
+          : 'samleng-full-audiobook';
+
+      const outputBuffer = await runFfmpegMergeChapters({
+        wavBuffers,
+        format,
+        quality,
+        pauseSeconds,
+      });
+
+      const spec = getFormatSpec(format);
+      const filename = buildDownloadFilename(`${title}-full-audiobook`, format);
+      res.setHeader('Content-Type', spec.mimeType);
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('Content-Length', String(outputBuffer.length));
+      return res.send(outputBuffer);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to merge audiobook chapters.';
+      return res.status(500).json({ error: message });
+    }
+  });
+
   app.post('/api/video/animate', async (req, res) => {
     try {
       const validated = validateVideoAnimateInput(req.body ?? {});
@@ -1676,6 +2061,307 @@ async function startServer() {
     } catch (err) {
       const formatted = formatApiError(err);
       return res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  app.post('/api/audiobook/convert-script', async (req, res) => {
+    try {
+      const validated = validateAudioConvertInput(req.body ?? {});
+      if (!validated.ok) {
+        return res.status(400).json({ error: validated.error });
+      }
+
+      const {
+        sourceText,
+        format,
+        language,
+        tone,
+        length,
+        hostAName,
+        hostBName,
+      } = validated.value;
+
+      const targetLengthGuidance =
+        length === 'short'
+          ? format === 'podcast'
+            ? 'concise 6–8 alternating turns (~900–1,400 characters total, ~1–1.5 minutes spoken)'
+            : 'concise 2 chapters (~900–1,400 characters total, ~1–1.5 minutes spoken)'
+          : length === 'long'
+            ? format === 'podcast'
+              ? 'rich 12–16 alternating turns (~2,800–4,200 characters total, ~3.5–4.5 minutes spoken)'
+              : 'rich 3–4 chapters (~2,800–4,200 characters total, ~3.5–4.5 minutes spoken)'
+            : format === 'podcast'
+              ? 'well-paced 8–12 alternating turns (~1,700–2,700 characters total, ~2–3 minutes spoken)'
+              : 'well-paced 2–3 chapters (~1,700–2,700 characters total, ~2–3 minutes spoken)';
+
+      const languageGuidance =
+        language === 'khmer'
+          ? 'Write 100% in natural, fluent, well-punctuated Khmer (ភាសាខ្មែរ) suitable for clear spoken narration.'
+          : language === 'english'
+            ? 'Write 100% in natural, clear, conversational English suitable for spoken audio.'
+            : 'Write naturally in bilingual Khmer (ភាសាខ្មែរ) and English, smoothly pairing Khmer lines or passages with matching English so bilingual listeners follow effortlessly.';
+
+      const toneGuidance =
+        tone === 'educational'
+          ? 'Clear, knowledgeable, documentary and educational tone.'
+          : tone === 'talkshow'
+            ? 'Warm, lively, engaging talk-show energy.'
+            : tone === 'calm'
+              ? 'Gentle, soothing, calm bedtime pacing.'
+              : 'Expressive, immersive warm storytelling cadence.';
+
+      const ai = getAiClient();
+
+      if (format === 'podcast') {
+        const prompt = [
+          'You are an executive bilingual Khmer/English podcast producer.',
+          `Create an engaging 2-Host Podcast episode between Host A ("${hostAName}") and Host B ("${hostBName}") discussing and bringing to life the source material below.`,
+          'Output structured dialogue turns alternating naturally between "hostA" and "hostB".',
+          'Start with a warm welcome from hostA, have hostB respond enthusiastically, explore key moments or ideas from the source in natural back-and-forth conversation, and close with a warm sign-off.',
+          'Each turn "text" MUST contain ONLY speakable words—do NOT include speaker name prefixes inside "text", do NOT use markdown (*, #, **), and do NOT include bracketed sound effects like [music].',
+          languageGuidance,
+          `Tone: ${toneGuidance}`,
+          `Target length: ${targetLengthGuidance}. Keep total text strictly under ${MAX_AUDIO_SCRIPT_CHARS - 250} characters.`,
+          '',
+          'SOURCE MATERIAL TO CONVERT INTO PODCAST:',
+          sourceText,
+        ].join('\n');
+
+        const podcastSchema = {
+          type: Type.OBJECT,
+          properties: {
+            title: { type: Type.STRING },
+            subtitle: { type: Type.STRING },
+            turns: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  speaker: { type: Type.STRING, enum: ['hostA', 'hostB'] },
+                  text: { type: Type.STRING },
+                },
+                required: ['speaker', 'text'],
+              },
+            },
+          },
+          required: ['title', 'subtitle', 'turns'],
+        };
+
+        const requestConvert = async (modelName: string) =>
+          ai.models.generateContent({
+            model: modelName,
+            contents: prompt,
+            config: {
+              responseMimeType: 'application/json',
+              responseSchema: podcastSchema,
+              thinkingConfig:
+                modelName === BOOK_MODEL ? { thinkingLevel: ThinkingLevel.LOW } : undefined,
+            },
+          });
+
+        let usedModel = BOOK_MODEL;
+        const response = await enqueueGeminiCall(async () => {
+          try {
+            return await callGeminiWithRetry(() => requestConvert(BOOK_MODEL), 1);
+          } catch (err) {
+            if (isFallbackEligibleModelError(err)) {
+              usedModel = BOOK_FALLBACK_MODEL;
+              return await callGeminiWithRetry(() => requestConvert(BOOK_FALLBACK_MODEL), 1);
+            }
+            throw err;
+          }
+        });
+
+        const rawText = response.text?.trim() || '';
+        if (!rawText) {
+          throw new Error('The AI converter returned an empty podcast script. Please try again.');
+        }
+
+        const parsed = JSON.parse(rawText) as {
+          title?: string;
+          subtitle?: string;
+          turns?: Array<{ speaker?: string; text?: string }>;
+        };
+
+        const cleanScript = buildPodcastScriptFromTurns(
+          Array.isArray(parsed.turns) ? parsed.turns : [],
+          hostAName,
+          hostBName,
+        );
+
+        if (!cleanScript) {
+          throw new Error('Could not build 2-host podcast dialogue from this source. Please try again.');
+        }
+
+        const turnCount = cleanScript.split('\n').filter(Boolean).length;
+        return res.json({
+          title: (parsed.title || 'Samleng Podcast Episode').slice(0, 140),
+          subtitle: (parsed.subtitle || `${turnCount}-turn 2-host podcast (${hostAName} & ${hostBName})`).slice(0, 220),
+          script: cleanScript,
+          chapters: [],
+          suggestedStyle: mapToneToDeliveryStyle(tone),
+          model: usedModel,
+        });
+      }
+
+      // Audiobook structured chapter conversion
+      const audiobookPrompt = [
+        'You are an executive audiobook producer and bilingual Khmer/English narrator adapter.',
+        'Adapt the source material below into a polished, publish-ready chaptered Audiobook narration.',
+        'Output structured chapters, each with a clean plain heading ("Chapter 1: ..." or "ជំពូកទី ១៖ ..."), a brief 1-sentence summary, and rich, natural narration paragraphs written for the ear.',
+        'NEVER include markdown symbols (*, #, **), sound-effect brackets like [music], or stage directions inside narration.',
+        languageGuidance,
+        `Tone: ${toneGuidance}`,
+        `Target length: ${targetLengthGuidance}. Keep combined narration strictly under ${MAX_AUDIO_SCRIPT_CHARS - 250} characters.`,
+        '',
+        'SOURCE MATERIAL TO CONVERT INTO AUDIOBOOK:',
+        sourceText,
+      ].join('\n');
+
+      const audiobookSchema = {
+        type: Type.OBJECT,
+        properties: {
+          title: { type: Type.STRING },
+          subtitle: { type: Type.STRING },
+          chapters: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                title: { type: Type.STRING },
+                summary: { type: Type.STRING },
+                narration: { type: Type.STRING },
+              },
+              required: ['title', 'summary', 'narration'],
+            },
+          },
+        },
+        required: ['title', 'subtitle', 'chapters'],
+      };
+
+      const requestAudiobookConvert = async (modelName: string) =>
+        ai.models.generateContent({
+          model: modelName,
+          contents: audiobookPrompt,
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: audiobookSchema,
+            thinkingConfig:
+              modelName === BOOK_MODEL ? { thinkingLevel: ThinkingLevel.LOW } : undefined,
+          },
+        });
+
+      let usedModel = BOOK_MODEL;
+      const response = await enqueueGeminiCall(async () => {
+        try {
+          return await callGeminiWithRetry(() => requestAudiobookConvert(BOOK_MODEL), 1);
+        } catch (err) {
+          if (isFallbackEligibleModelError(err)) {
+            usedModel = BOOK_FALLBACK_MODEL;
+            return await callGeminiWithRetry(() => requestAudiobookConvert(BOOK_FALLBACK_MODEL), 1);
+          }
+          throw err;
+        }
+      });
+
+      const rawText = response.text?.trim() || '';
+      if (!rawText) {
+        throw new Error('The AI converter returned an empty audiobook script. Please try again.');
+      }
+
+      const parsed = JSON.parse(rawText) as {
+        title?: string;
+        subtitle?: string;
+        chapters?: Array<{ title?: string; summary?: string; narration?: string }>;
+      };
+
+      const rawChapters = Array.isArray(parsed.chapters) ? parsed.chapters.slice(0, 8) : [];
+      const cleanScript = buildAudiobookScriptFromChapters(rawChapters);
+
+      if (!cleanScript) {
+        throw new Error('Could not build an audiobook script from this source text. Please try again.');
+      }
+
+      const chapters = rawChapters.map((ch, idx) => ({
+        title: (ch.title || `Chapter ${idx + 1}`).slice(0, 120),
+        summary: (ch.summary || '').slice(0, 200),
+      }));
+
+      return res.json({
+        title: (parsed.title || 'Samleng Audiobook').slice(0, 140),
+        subtitle: (parsed.subtitle || `${chapters.length}-chapter narrated audiobook`).slice(0, 220),
+        script: cleanScript,
+        chapters,
+        suggestedStyle: mapToneToDeliveryStyle(tone),
+        model: usedModel,
+      });
+    } catch (err) {
+      const formatted = formatApiError(err);
+      return res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  app.post('/api/audiobook/extract-book', async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const fileName = typeof body.fileName === 'string' ? body.fileName.trim() : '';
+      const base64Data = typeof body.base64Data === 'string' ? body.base64Data.trim() : '';
+
+      if (!fileName || !base64Data) {
+        return res.status(400).json({
+          error: 'Please select a book file (PDF, DOCX, EPUB, TXT, or MD) to upload.',
+        });
+      }
+
+      const fileFormat = detectBookFileFormat(fileName);
+      if (!fileFormat) {
+        return res.status(400).json({
+          error: 'Unsupported book format. Please upload a PDF, DOCX, EPUB, TXT, or MD file.',
+        });
+      }
+
+      // Guard encoded base64 size before allocating decoded buffer
+      if (base64Data.length > Math.ceil((MAX_WHOLE_BOOK_FILE_BYTES * 4) / 3) + 1024) {
+        return res.status(413).json({
+          error: 'Book files are limited to 15 MB. Please upload a smaller book file.',
+        });
+      }
+
+      const fileBuffer = Buffer.from(base64Data, 'base64');
+      const magicCheck = validateBookMagicBytes(fileFormat, fileBuffer);
+      if (!magicCheck.ok) {
+        return res.status(400).json({ error: magicCheck.error });
+      }
+
+      const extracted = await extractWholeBookFromBuffer(fileFormat, fileBuffer);
+      if (!extracted.text.trim()) {
+        return res.status(400).json({
+          error:
+            fileFormat === 'pdf'
+              ? 'No selectable text was found in this PDF (it may be scanned images only). Try a text-based PDF, DOCX, EPUB, or TXT file.'
+              : 'No readable text was found inside this book file.',
+        });
+      }
+
+      const book = buildUploadedWholeBook({
+        fileName,
+        fileFormat,
+        rawText: extracted.text,
+        extractedTitle: extracted.extractedTitle,
+        truncated: extracted.truncated,
+      });
+
+      if (book.chapters.length === 0) {
+        return res.status(400).json({
+          error: 'Could not extract readable chapters from this file.',
+        });
+      }
+
+      return res.json({ book });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to extract text from the uploaded book.';
+      return res.status(500).json({ error: message });
     }
   });
 

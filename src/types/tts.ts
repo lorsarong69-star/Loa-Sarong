@@ -115,4 +115,11 @@ export interface SynthesizeResponsePayload {
   model: string;
 }
 
-export type WorkspaceTab = 'books' | 'studio' | 'voices' | 'library' | 'animation' | 'formats';
+export type WorkspaceTab =
+  | 'audiobook'
+  | 'studio'
+  | 'voices'
+  | 'library'
+  | 'formats'
+  | 'books'
+  | 'animation';

@@ -70,6 +70,17 @@ import {
   validateMeetingReportInput,
   validateMeetingTranscribeInput,
 } from './src/utils/meetingUtils.ts';
+import {
+  buildSongVocalDirection,
+  formatLyricsForDuetVocal,
+  getSongGenreById,
+  getSongMoodById,
+  normalizeSongBlueprint,
+  stripSectionHeadersForVocal,
+  validateSongComposeInput,
+  validateSongProduceInput,
+} from './src/utils/songUtils.ts';
+import { synthesizeSongBackingWav } from './src/utils/songSynth.ts';
 import type { UploadedBookFileFormat } from './src/types/audiobook.ts';
 import {
   clearUserAudioClips,
@@ -533,6 +544,85 @@ async function runFfmpegMergeChapters(options: {
 
     args.push(outputPath);
     await execFileAsync('ffmpeg', args, { timeout: 90000 });
+    return await fs.readFile(outputPath);
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+async function runFfmpegMixSong(options: {
+  backingWav: Buffer;
+  vocalWav?: Buffer;
+  vocalMix: number;
+}): Promise<Buffer> {
+  const { backingWav, vocalWav, vocalMix } = options;
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'samleng-song-'));
+  const backingPath = path.join(tempDir, 'backing.wav');
+  const vocalPath = path.join(tempDir, 'vocal.wav');
+  const outputPath = path.join(tempDir, 'master.wav');
+
+  try {
+    await fs.writeFile(backingPath, backingWav);
+
+    if (!vocalWav) {
+      await execFileAsync(
+        'ffmpeg',
+        [
+          '-y',
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-i',
+          backingPath,
+          '-af',
+          'loudnorm=I=-14:TP=-1.5:LRA=11',
+          '-ar',
+          '44100',
+          '-ac',
+          '2',
+          '-c:a',
+          'pcm_s16le',
+          outputPath,
+        ],
+        { timeout: 60000 },
+      );
+      return await fs.readFile(outputPath);
+    }
+
+    await fs.writeFile(vocalPath, vocalWav);
+    const safeVocalGain = Math.min(1.4, Math.max(0.5, vocalMix)).toFixed(2);
+    const filterComplex = [
+      '[0:a]aresample=44100,volume=0.58[bg]',
+      `[1:a]aresample=44100,aformat=channel_layouts=stereo,highpass=f=85,equalizer=f=3200:t=q:w=1.2:g=2.5,aecho=0.8:0.86:48:0.16,volume=${safeVocalGain},adelay=2200|2200[vox]`,
+      '[bg][vox]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[out]',
+    ].join(';');
+
+    await execFileAsync(
+      'ffmpeg',
+      [
+        '-y',
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-i',
+        backingPath,
+        '-i',
+        vocalPath,
+        '-filter_complex',
+        filterComplex,
+        '-map',
+        '[out]',
+        '-ar',
+        '44100',
+        '-ac',
+        '2',
+        '-c:a',
+        'pcm_s16le',
+        outputPath,
+      ],
+      { timeout: 90000 },
+    );
+
     return await fs.readFile(outputPath);
   } finally {
     await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
@@ -2567,6 +2657,239 @@ async function startServer() {
       });
     } catch (err) {
       const formatted = formatApiError(err);
+      return res.status(formatted.status).json({
+        error: formatted.message,
+        retryAfterSeconds: formatted.retryAfterSeconds,
+      });
+    }
+  });
+
+  app.post('/api/song/compose', async (req, res) => {
+    try {
+      const validation = validateSongComposeInput(req.body ?? {});
+      if (!validation.ok) {
+        return res.status(validation.status).json({ error: validation.error });
+      }
+
+      const ai = getAiClient();
+      const genreOption = getSongGenreById(validation.genre);
+      const moodOption = getSongMoodById(validation.mood);
+
+      const languagePrompt =
+        validation.language === 'khmer'
+          ? 'Write 100% original, poetic, rhythmic Khmer song lyrics in natural Cambodian Khmer Unicode script (ភាសាខ្មែរ) with smooth rhyme and singable meter. Provide the song title in Khmer (optionally with a short English subtitle).'
+          : validation.language === 'english'
+            ? 'Write 100% original, memorable, singable English song lyrics with strong imagery, rhythmic meter, and catchy chorus hooks.'
+            : 'Write an authentic bilingual Khmer (ភាសាខ្មែរ) and English original song—blend natural Khmer verses/phrases with catchy English chorus lines (or vice versa) so both languages flow musically together.';
+
+      const composePrompt = [
+        'You are an award-winning Cambodian and international songwriter and music composer.',
+        'Create a completely original song (never copy existing copyrighted songs or lyrics).',
+        languagePrompt,
+        `Genre & Musical Style: ${genreOption.label} (${genreOption.khmerLabel}) — ${genreOption.description}`,
+        `Instrumentation palette: ${genreOption.instruments}`,
+        `Mood & Emotion: ${moodOption.label} (${moodOption.khmerLabel}) — ${moodOption.toneHint}`,
+        `Target Tempo: around ${validation.bpm} BPM.`,
+        validation.vocalMode === 'duet'
+          ? 'Structure the lyrics so two vocalists can trade verses and harmonize in the chorus.'
+          : validation.vocalMode === 'instrumental'
+            ? 'Still provide poetic liner-note/guide lyrics for 2 short sections so the user can switch to vocals anytime, and focus on an expressive chord progression and melodyMidi motif.'
+            : 'Structure the song cleanly with Verse 1, Chorus, Verse 2, and Chorus (or Bridge + Chorus) — concise enough to sing cleanly in ~35 to 60 seconds (4 lines per section).',
+        validation.customTitle ? `Preferred song title: ${validation.customTitle}` : '',
+        'Return a 4-chord progression in `chords` using standard chord symbols (e.g. C, G, Am, F, Dm7, Cmaj7, Bb, Em) matching `keySignature`.',
+        'Return a catchy 12-to-16 note musical lead motif in `melodyMidi` as integer MIDI note numbers between 57 and 81 that fit the chosen key and genre (use pentatonic intervals for Khmer Romvong or Khmer Folk).',
+        '',
+        'USER SONG IDEA:',
+        validation.idea,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const songSchema = {
+        type: Type.OBJECT,
+        properties: {
+          title: { type: Type.STRING },
+          subtitle: { type: Type.STRING },
+          keySignature: { type: Type.STRING },
+          bpm: { type: Type.INTEGER },
+          timeSignature: { type: Type.STRING },
+          chords: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+          },
+          melodyMidi: {
+            type: Type.ARRAY,
+            items: { type: Type.INTEGER },
+          },
+          styleNotes: { type: Type.STRING },
+          sections: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                label: { type: Type.STRING },
+                chords: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                lyrics: { type: Type.STRING },
+                energy: { type: Type.STRING },
+              },
+              required: ['label', 'chords', 'lyrics', 'energy'],
+            },
+          },
+        },
+        required: [
+          'title',
+          'subtitle',
+          'keySignature',
+          'bpm',
+          'timeSignature',
+          'chords',
+          'melodyMidi',
+          'styleNotes',
+          'sections',
+        ],
+      };
+
+      const requestSong = async (modelName: string) =>
+        ai.models.generateContent({
+          model: modelName,
+          contents: composePrompt,
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: songSchema,
+            thinkingConfig:
+              modelName === BOOK_MODEL ? { thinkingLevel: ThinkingLevel.LOW } : undefined,
+          },
+        });
+
+      let usedModel = BOOK_MODEL;
+      const response = await enqueueGeminiCall(async () => {
+        try {
+          return await callGeminiWithRetry(() => requestSong(BOOK_MODEL), 1);
+        } catch (err) {
+          if (isFallbackEligibleModelError(err)) {
+            usedModel = BOOK_FALLBACK_MODEL;
+            return await callGeminiWithRetry(() => requestSong(BOOK_FALLBACK_MODEL), 1);
+          }
+          throw err;
+        }
+      });
+
+      const rawText = response.text?.trim() || '';
+      if (!rawText) {
+        throw new Error('The songwriter returned an empty response. Please try again.');
+      }
+
+      const parsed = JSON.parse(rawText) as Record<string, unknown>;
+      const song = normalizeSongBlueprint(parsed, {
+        language: validation.language,
+        genre: validation.genre,
+        mood: validation.mood,
+        bpm: validation.bpm,
+        customTitle: validation.customTitle,
+      });
+
+      return res.json({ song, model: usedModel });
+    } catch (err) {
+      const formatted = formatApiError(err);
+      if (formatted.retryAfterSeconds) {
+        res.setHeader('Retry-After', String(formatted.retryAfterSeconds));
+      }
+      return res.status(formatted.status).json({
+        error: formatted.message,
+        retryAfterSeconds: formatted.retryAfterSeconds,
+      });
+    }
+  });
+
+  app.post('/api/song/produce', async (req, res) => {
+    try {
+      const validation = validateSongProduceInput(req.body ?? {});
+      if (!validation.ok) {
+        return res.status(validation.status).json({ error: validation.error });
+      }
+
+      let vocalWav: Buffer | undefined;
+      let usedModel = 'samleng-stereo-synth';
+      let targetDurationSeconds = validation.instrumentalDurationSeconds;
+
+      if (validation.vocalMode !== 'instrumental') {
+        const voiceA = getVoiceById(validation.voiceId);
+        const voiceB = getVoiceById(validation.voiceBId);
+        const preparedLyrics =
+          validation.vocalMode === 'duet'
+            ? formatLyricsForDuetVocal(validation.lyricsText, voiceA.name, voiceB.name)
+            : stripSectionHeadersForVocal(validation.lyricsText);
+
+        if (!preparedLyrics.trim()) {
+          return res.status(400).json({
+            error: 'Please enter singable lyrics (not just section headers) before producing vocals.',
+          });
+        }
+
+        const vocalDirection = buildSongVocalDirection({
+          language: validation.language,
+          genre: validation.genre,
+          mood: validation.mood,
+          bpm: validation.bpm,
+        });
+
+        const deliveryStyle =
+          validation.mood === 'joyful' || validation.mood === 'energetic'
+            ? 'energetic'
+            : validation.mood === 'peaceful' || validation.mood === 'romantic'
+              ? 'calm'
+              : 'storytelling';
+
+        const synthesized = await synthesizeSpeechWav({
+          text: preparedLyrics,
+          mode: validation.vocalMode === 'duet' ? 'dialogue' : 'single',
+          voiceId: voiceA.id,
+          voiceBId: voiceB.id,
+          deliveryStyle,
+          deliveryStyleB: deliveryStyle,
+          customDirection: vocalDirection,
+        });
+
+        vocalWav = synthesized.wavBuffer;
+        usedModel = synthesized.model;
+        const vocalDuration = readWavDurationSeconds(vocalWav);
+        // 2.2s musical intro + vocal performance + 3.8s musical outro
+        targetDurationSeconds = Math.max(14, Math.min(180, vocalDuration + 6.0));
+      }
+
+      const backingWav = synthesizeSongBackingWav({
+        durationSeconds: targetDurationSeconds,
+        bpm: validation.bpm,
+        chords: validation.chords,
+        melodyMidi: validation.melodyMidi,
+        genre: validation.genre,
+        mood: validation.mood,
+        instrumentalLeadGain: validation.vocalMode === 'instrumental' ? 0.28 : 0.16,
+      });
+
+      const masteredWav = await runFfmpegMixSong({
+        backingWav,
+        vocalWav,
+        vocalMix: validation.vocalMix,
+      });
+
+      const durationSeconds = Math.round(readWavDurationSeconds(masteredWav) * 10) / 10;
+
+      return res.json({
+        wavBase64: masteredWav.toString('base64'),
+        mimeType: 'audio/wav',
+        sizeBytes: masteredWav.length,
+        durationSeconds,
+        model: usedModel,
+      });
+    } catch (err) {
+      const formatted = formatApiError(err);
+      if (formatted.retryAfterSeconds) {
+        res.setHeader('Retry-After', String(formatted.retryAfterSeconds));
+      }
       return res.status(formatted.status).json({
         error: formatted.message,
         retryAfterSeconds: formatted.retryAfterSeconds,

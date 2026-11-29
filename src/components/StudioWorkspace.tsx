@@ -36,6 +36,7 @@ import {
   qualityLabel,
 } from '../utils/audioUtils';
 import { PitchWaveVisualizer } from './PitchWaveVisualizer';
+import { StudioButton } from './ui/StudioUI';
 import { VoiceSidebar } from './VoiceSidebar';
 import { WaveformPlayer } from './WaveformPlayer';
 
@@ -177,24 +178,24 @@ export function StudioWorkspace({
           {/* Studio Editor Panel */}
           <section
             aria-label="Text-to-speech script studio"
-            className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+            className="bg-white border border-slate-200/90 rounded-2xl shadow-[0_1px_3px_rgba(15,44,89,0.04)] overflow-hidden"
           >
             {/* Top Toolbar: Mode Switch + Khmer Samples */}
-            <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200/90 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div
                 role="tablist"
                 aria-label="Synthesis mode"
-                className="inline-flex items-center p-1 bg-slate-100 rounded-lg self-start"
+                className="inline-flex items-center p-1 bg-slate-100/90 border border-slate-200/70 rounded-xl self-start"
               >
                 <button
                   type="button"
                   role="tab"
                   aria-selected={mode === 'single'}
                   onClick={() => onModeChange('single')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                     mode === 'single'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-white text-navy-800 shadow-xs'
+                      : 'text-slate-600 hover:text-navy-900'
                   }`}
                 >
                   <User className="w-3.5 h-3.5" aria-hidden="true" />
@@ -205,10 +206,10 @@ export function StudioWorkspace({
                   role="tab"
                   aria-selected={mode === 'dialogue'}
                   onClick={() => onModeChange('dialogue')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                     mode === 'dialogue'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-white text-navy-800 shadow-xs'
+                      : 'text-slate-600 hover:text-navy-900'
                   }`}
                 >
                   <Users className="w-3.5 h-3.5" aria-hidden="true" />
@@ -221,7 +222,7 @@ export function StudioWorkspace({
                   <label htmlFor="sample-script-select" className="sr-only">
                     Load Khmer sample script
                   </label>
-                  <BookOpen className="w-4 h-4 text-slate-400 shrink-0 hidden sm:block" aria-hidden="true" />
+                  <BookOpen className="w-4 h-4 text-gold-600 shrink-0 hidden sm:block" aria-hidden="true" />
                   <select
                     id="sample-script-select"
                     value=""
@@ -229,10 +230,10 @@ export function StudioWorkspace({
                       const found = SAMPLE_SCRIPTS.find((s) => s.id === e.target.value);
                       if (found) onLoadSample(found);
                     }}
-                    className="w-full sm:w-auto text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700 sm:max-w-[230px]"
+                    className="w-full sm:w-auto text-xs font-medium text-slate-700 bg-canvas border border-slate-200 rounded-xl px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-navy-700/15 focus:border-navy-700 sm:max-w-[230px]"
                   >
                     <option value="" disabled>
-                      Load Khmer sample script...
+                      Load sample script...
                     </option>
                     {SAMPLE_SCRIPTS.map((sample) => (
                       <option key={sample.id} value={sample.id}>
@@ -245,9 +246,9 @@ export function StudioWorkspace({
                 <button
                   type="button"
                   onClick={onImportTextClick}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-navy-50/50 border border-slate-200 rounded-xl transition-colors whitespace-nowrap shrink-0"
                 >
-                  <Upload className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                  <Upload className="w-3.5 h-3.5 text-navy-700" aria-hidden="true" />
                   <span>Import .txt</span>
                 </button>
 
@@ -255,7 +256,7 @@ export function StudioWorkspace({
                   type="button"
                   onClick={() => onScriptTextChange('')}
                   disabled={!scriptText}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-40 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:text-navy-900 hover:bg-slate-100 disabled:opacity-40 rounded-xl transition-colors whitespace-nowrap shrink-0"
                 >
                   <Eraser className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Clear</span>
@@ -277,7 +278,7 @@ export function StudioWorkspace({
                     id="speaker-a-select"
                     value={selectedVoiceId}
                     onChange={(e) => onSelectVoice(e.target.value)}
-                    className="flex-1 text-xs font-medium text-slate-900 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-blue-700 font-khmer"
+                    className="flex-1 text-xs font-medium text-slate-900 bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 focus:outline-none focus:border-navy-700 font-khmer"
                   >
                     {VOICE_PROFILES.map((v) => (
                       <option key={v.id} value={v.id}>
@@ -298,7 +299,7 @@ export function StudioWorkspace({
                     id="speaker-b-select"
                     value={selectedVoiceBId}
                     onChange={(e) => onSelectVoiceB(e.target.value)}
-                    className="flex-1 text-xs font-medium text-slate-900 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-blue-700 font-khmer"
+                    className="flex-1 text-xs font-medium text-slate-900 bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 focus:outline-none focus:border-navy-700 font-khmer"
                   >
                     {VOICE_PROFILES.map((v) => (
                       <option key={v.id} value={v.id}>
@@ -364,12 +365,12 @@ export function StudioWorkspace({
                       ? `${voiceA.name}: សួស្តី! តើថ្ងៃនេះយ៉ាងម៉េចដែរ?\n${voiceB.name}: សុខសប្បាយទេ! |yeah| សូមស្វាគមន៍មកកាន់កម្មវិធីរបស់យើង។`
                       : 'វាយឬបិទភ្ជាប់អត្ថបទភាសាខ្មែរ ឬភាសាអង់គ្លេសនៅទីនេះ... (Type or paste Khmer or English written content here to convert into high-quality audio)'
                   }
-                  className={`w-full p-3.5 text-[15px] leading-relaxed font-khmer text-slate-900 placeholder:text-slate-400 bg-slate-50/60 border rounded-lg resize-y focus:outline-none focus:ring-2 focus:bg-white transition-colors ${
+                  className={`w-full p-3.5 text-[15px] leading-relaxed font-khmer text-slate-900 placeholder:text-slate-400 bg-canvas/70 border rounded-xl resize-y focus:outline-none focus:ring-2 focus:bg-white transition-colors ${
                     limitState.status === 'exceeded'
                       ? 'border-red-400 focus:border-red-600 focus:ring-red-600/20'
                       : limitState.status === 'warning'
                         ? 'border-amber-400 focus:border-amber-600 focus:ring-amber-600/20'
-                        : 'border-slate-200 focus:border-blue-700 focus:ring-blue-700/20'
+                        : 'border-slate-200 focus:border-navy-700 focus:ring-navy-700/15'
                   }`}
                 />
               </div>
@@ -387,7 +388,7 @@ export function StudioWorkspace({
                   aria-valuemin={0}
                   aria-valuemax={limitState.maxCharacters}
                   aria-valuenow={Math.min(limitState.characters, limitState.maxCharacters)}
-                  className="h-1 w-full bg-slate-100 rounded-full overflow-hidden"
+                  className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden"
                 >
                   <div
                     className={`h-full transition-all duration-150 ${
@@ -395,7 +396,7 @@ export function StudioWorkspace({
                         ? 'bg-red-600'
                         : limitState.status === 'warning'
                           ? 'bg-amber-600'
-                          : 'bg-blue-700'
+                          : 'bg-navy-700'
                     }`}
                     style={{ width: `${limitState.percent}%` }}
                   />
@@ -435,28 +436,28 @@ export function StudioWorkspace({
             </div>
 
             {/* Voice Shaping, Pace, Pitch & Format Configuration */}
-            <div className="border-t border-slate-200 bg-slate-50/50 p-4 sm:p-5 space-y-4">
+            <div className="border-t border-slate-200/90 bg-canvas/70 p-4 sm:p-5 space-y-4">
               <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
                 {/* Column 1: Delivery Style & Voice Design */}
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <label
                       htmlFor="delivery-style-select"
-                      className="block text-xs font-semibold text-slate-700"
+                      className="block text-xs font-semibold text-navy-900"
                     >
                       {mode === 'dialogue'
                         ? `Delivery Style · ${voiceA.name}`
                         : 'Delivery Style & Mood'}
                     </label>
-                    <span className="text-[11px] font-medium text-blue-700 whitespace-nowrap">
-                      All {DELIVERY_STYLES.length} skills
+                    <span className="text-[11px] font-semibold text-gold-700 whitespace-nowrap">
+                      All {DELIVERY_STYLES.length} styles
                     </span>
                   </div>
                   <select
                     id="delivery-style-select"
                     value={deliveryStyle}
                     onChange={(e) => onDeliveryStyleChange(e.target.value as DeliveryStyleId)}
-                    className="w-full px-3 py-2 text-sm text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
+                    className="w-full px-3 py-2 text-sm text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-navy-700/15 focus:border-navy-700"
                   >
                     {DELIVERY_STYLES.map((style) => (
                       <option key={style.id} value={style.id}>
@@ -469,7 +470,7 @@ export function StudioWorkspace({
                     <div className="space-y-1.5">
                       <label
                         htmlFor="delivery-style-b-select"
-                        className="block text-xs font-semibold text-slate-700"
+                        className="block text-xs font-semibold text-navy-900"
                       >
                         Delivery Style · {voiceB.name}
                       </label>
@@ -477,7 +478,7 @@ export function StudioWorkspace({
                         id="delivery-style-b-select"
                         value={deliveryStyleB}
                         onChange={(e) => onDeliveryStyleBChange(e.target.value as DeliveryStyleId)}
-                        className="w-full px-3 py-2 text-sm text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
+                        className="w-full px-3 py-2 text-sm text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-navy-700/15 focus:border-navy-700"
                       >
                         {DELIVERY_STYLES.map((style) => (
                           <option key={style.id} value={style.id}>
@@ -491,7 +492,7 @@ export function StudioWorkspace({
                       data-testid="active-style-hint"
                       className="text-[11px] leading-snug text-slate-500"
                     >
-                      {voiceA.name} performs <span className="font-medium text-slate-700">{activeStyleA.label}</span>: {activeStyleA.promptHint}
+                      {voiceA.name} performs <span className="font-semibold text-slate-700">{activeStyleA.label}</span>: {activeStyleA.promptHint}
                     </p>
                   )}
 
@@ -507,8 +508,8 @@ export function StudioWorkspace({
                       type="text"
                       value={customDirection}
                       onChange={(e) => onCustomDirectionChange(e.target.value)}
-                      placeholder="e.g. Gentle smile, crisp pauses..."
-                      className="w-full px-3 py-1.5 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
+                      placeholder="e.g. Warm smile, unhurried pauses..."
+                      className="w-full px-3 py-1.5 text-xs text-slate-900 bg-white border border-slate-200 rounded-xl placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-navy-700/15 focus:border-navy-700"
                     />
                   </div>
                 </div>
@@ -516,11 +517,11 @@ export function StudioWorkspace({
                 {/* Column 2: Acoustic Pace, Pitch & Loudness */}
                 <div className="space-y-3">
                   <div className="flex items-center justify-between text-xs">
-                    <label htmlFor="speed-range" className="font-semibold text-slate-700">
+                    <label htmlFor="speed-range" className="font-semibold text-navy-900">
                       Speaking Speed
                     </label>
-                    <span className="font-mono tabular-nums text-slate-700 font-medium">
-                      {speed.toFixed(2)}x
+                    <span className="font-mono tabular-nums text-navy-800 font-semibold">
+                      {speed.toFixed(2)}×
                     </span>
                   </div>
                   <input
@@ -535,7 +536,7 @@ export function StudioWorkspace({
                   />
 
                   <div className="flex items-center justify-between text-xs pt-0.5">
-                    <label htmlFor="pitch-range" className="font-semibold text-slate-700">
+                    <label htmlFor="pitch-range" className="font-semibold text-navy-900">
                       Vocal Pitch Shift
                     </label>
                     <div className="flex items-center gap-2">
@@ -543,12 +544,12 @@ export function StudioWorkspace({
                         <button
                           type="button"
                           onClick={() => onPitchChange(0)}
-                          className="text-[11px] font-medium text-blue-700 hover:text-blue-800"
+                          className="text-[11px] font-semibold text-navy-700 hover:text-gold-700"
                         >
                           Reset
                         </button>
                       )}
-                      <span className="font-mono tabular-nums text-slate-700 font-medium">
+                      <span className="font-mono tabular-nums text-navy-800 font-semibold">
                         {pitchSemitones > 0 ? `+${pitchSemitones}` : pitchSemitones} st
                       </span>
                     </div>
@@ -575,21 +576,21 @@ export function StudioWorkspace({
                       type="checkbox"
                       checked={normalize}
                       onChange={(e) => onNormalizeChange(e.target.checked)}
-                      className="w-4 h-4 rounded border-slate-300 text-blue-700 focus:ring-blue-700"
+                      className="w-4 h-4 rounded border-slate-300 text-navy-700 focus:ring-navy-700"
                     />
-                    <span>Broadcast loudness normalize (-14 LUFS)</span>
+                    <span>Broadcast loudness mastering (-14 LUFS)</span>
                   </label>
                 </div>
 
                 {/* Column 3: Target Download Format & Quality */}
                 <div className="space-y-2.5">
-                  <span className="block text-xs font-semibold text-slate-700">
+                  <span className="block text-xs font-semibold text-navy-900">
                     Default Download Format
                   </span>
                   <div
                     role="radiogroup"
                     aria-label="Default download audio format"
-                    className="grid grid-cols-5 gap-1 p-1 bg-slate-200/70 rounded-lg"
+                    className="grid grid-cols-5 gap-1 p-1 bg-slate-200/70 rounded-xl"
                   >
                     {AUDIO_FORMATS.map((fmt) => {
                       const active = selectedFormat === fmt.id;
@@ -600,10 +601,10 @@ export function StudioWorkspace({
                           role="radio"
                           aria-checked={active}
                           onClick={() => onFormatChange(fmt.id)}
-                          className={`py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                          className={`py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
                             active
-                              ? 'bg-white text-blue-800 shadow-xs'
-                              : 'text-slate-600 hover:text-slate-900'
+                              ? 'bg-white text-navy-800 shadow-xs'
+                              : 'text-slate-600 hover:text-navy-900'
                           }`}
                         >
                           {fmt.label}
@@ -623,7 +624,7 @@ export function StudioWorkspace({
                       id="quality-select"
                       value={selectedQuality}
                       onChange={(e) => onQualityChange(e.target.value as AudioQuality)}
-                      className="w-full px-3 py-1.5 text-xs font-medium text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
+                      className="w-full px-3 py-1.5 text-xs font-medium text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-navy-700/15 focus:border-navy-700"
                     >
                       <option value="standard">
                         Standard ({qualityLabel('standard', selectedFormat)})
@@ -708,11 +709,12 @@ export function StudioWorkspace({
                   </span>
                 </div>
 
-                <button
-                  type="button"
+                <StudioButton
+                  variant="primary"
+                  size="md"
                   onClick={() => void onGenerate()}
                   disabled={isGenerating}
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+                  className="w-full sm:w-auto px-6"
                 >
                   {isGenerating ? (
                     <>
@@ -725,7 +727,7 @@ export function StudioWorkspace({
                       <span>Generate Audio</span>
                     </>
                   )}
-                </button>
+                </StudioButton>
               </div>
             </div>
           </section>

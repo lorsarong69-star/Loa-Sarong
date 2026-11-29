@@ -40,16 +40,18 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="min-h-screen bg-canvas flex items-center justify-center p-6">
           <div
             role="alert"
-            className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-6 space-y-4 shadow-xs"
+            className="max-w-md w-full bg-white border border-slate-200/90 rounded-2xl p-6 space-y-4 shadow-sm"
           >
             <div className="flex items-start gap-3">
-              <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="w-9 h-9 rounded-xl bg-red-50 border border-red-200/80 text-red-600 flex items-center justify-center shrink-0">
+                <AlertCircle className="w-5 h-5" aria-hidden="true" />
+              </div>
               <div className="space-y-1">
-                <h1 className="text-base font-semibold text-slate-900">
-                  Samleng Studio ran into a problem
+                <h1 className="text-base font-bold text-navy-900">
+                  Samleng Studio encountered an error
                 </h1>
                 <p className="text-sm text-slate-600 leading-relaxed">{this.state.message}</p>
               </div>
@@ -57,7 +59,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors"
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-navy-700 hover:bg-navy-800 rounded-xl transition-colors shadow-xs"
             >
               <RefreshCw className="w-4 h-4" aria-hidden="true" />
               <span>Reload Studio</span>

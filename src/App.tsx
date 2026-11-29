@@ -1,5 +1,6 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { AppShell } from './components/AppShell';
+import { AuthGate } from './components/AuthGate';
 import { AudiobookPodcastView } from './components/AudiobookPodcastView';
 import { StudioWorkspace } from './components/StudioWorkspace';
 
@@ -91,11 +92,17 @@ const INITIAL_SAMPLE = SAMPLE_SCRIPTS[0];
 export default function App() {
   const {
     user,
+    emailVerified,
     loading: authLoading,
     signingIn,
     authError,
     clearAuthError,
     signInWithGoogle,
+    signInWithEmail,
+    signUpWithEmail,
+    sendPasswordReset,
+    resendVerificationEmail,
+    refreshUserSession,
     signOut,
     getIdToken,
   } = useAuth();
@@ -202,7 +209,7 @@ export default function App() {
         );
       }
 
-      if (user) {
+      if (user && emailVerified) {
         // 1. Hydrate user profile & saved studio preferences from Firestore
         try {
           const restoredPrefs = await upsertFirestoreUserProfile(user, latestPrefsRef.current);
@@ -362,11 +369,11 @@ export default function App() {
         unsubscribeMeetings();
       }
     };
-  }, [user, authLoading, getIdToken]);
+  }, [user, emailVerified, authLoading, getIdToken]);
 
   // Persist default studio preferences to Firestore when signed in
   useEffect(() => {
-    if (!user || authLoading || !hydratedPrefsRef.current) return;
+    if (!user || !emailVerified || authLoading || !hydratedPrefsRef.current) return;
     const timer = window.setTimeout(() => {
       void saveFirestoreStudioPreferences(user.uid, {
         defaultVoiceId: selectedVoiceId,
@@ -995,6 +1002,38 @@ export default function App() {
     setErrorMessage(null);
     setActiveTab('studio');
   };
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-canvas flex flex-col items-center justify-center gap-3 px-4">
+        <img
+          src="/logo-mark.png"
+          alt="Samleng Studio logo"
+          className="w-12 h-12 rounded-2xl object-cover border border-slate-200/80 shadow-xs"
+        />
+        <p className="text-xs font-semibold text-navy-800">Preparing Samleng Studio...</p>
+      </div>
+    );
+  }
+
+  if (!user || !emailVerified) {
+    return (
+      <AuthGate
+        user={user}
+        emailVerified={emailVerified}
+        signingIn={signingIn}
+        authError={authError}
+        onClearError={clearAuthError}
+        onSignInWithGoogle={signInWithGoogle}
+        onSignInWithEmail={signInWithEmail}
+        onSignUpWithEmail={signUpWithEmail}
+        onSendPasswordReset={sendPasswordReset}
+        onResendVerification={resendVerificationEmail}
+        onRefreshSession={refreshUserSession}
+        onSignOut={signOut}
+      />
+    );
+  }
 
   return (
     <>

@@ -1,5 +1,14 @@
-import { useEffect, useMemo, useRef } from 'react';
-import { getPitchProfile, samplePitchWaveY } from '../utils/audioUtils';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import * as d3 from 'd3';
+import {
+  PITCH_CURVE_MAX_HZ,
+  PITCH_CURVE_MIN_HZ,
+  PITCH_CURVE_TICKS_HZ,
+  buildPitchFrequencyModel,
+  findNearestFrequencyPoint,
+  formatFrequencyTick,
+  type FrequencyCurvePoint,
+} from '../utils/pitchCurveUtils';
 
 interface PitchWaveVisualizerProps {
   pitchSemitones: number;
@@ -7,192 +16,439 @@ interface PitchWaveVisualizerProps {
   voiceGender: 'female' | 'male';
 }
 
+const CHART_HEIGHT = 116;
+const MARGIN = { top: 18, right: 12, bottom: 22, left: 10 };
+
 export function PitchWaveVisualizer({
   pitchSemitones,
   speed,
   voiceGender,
 }: PitchWaveVisualizerProps) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const targetCyclesRef = useRef<number>(3.2);
-  const targetTiltRef = useRef<number>(0);
-  const targetSemitonesRef = useRef<number>(0);
-  const targetSpeedRef = useRef<number>(1.0);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const initializedRef = useRef<boolean>(false);
+  const [chartWidth, setChartWidth] = useState<number>(300);
+  const [hoveredPoint, setHoveredPoint] = useState<FrequencyCurvePoint | null>(null);
+  const gradientId = useId().replace(/:/g, '');
 
-  const profile = useMemo(
-    () => getPitchProfile(pitchSemitones, voiceGender),
+  const model = useMemo(
+    () => buildPitchFrequencyModel(pitchSemitones, voiceGender, 96),
     [pitchSemitones, voiceGender],
   );
 
-  targetCyclesRef.current = profile.cycles;
-  targetTiltRef.current = profile.harmonicTilt;
-  targetSemitonesRef.current = profile.semitones;
-  targetSpeedRef.current = speed;
-
-  const drawStaticRef = useRef<(() => void) | null>(null);
-
+  // Track responsive container width for sharp SVG layout at any viewport size
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    const el = containerRef.current;
+    if (!el) return;
+
+    const updateWidth = () => {
+      const next = Math.max(220, Math.floor(el.getBoundingClientRect().width));
+      setChartWidth((prev) => (Math.abs(prev - next) >= 2 ? next : prev));
+    };
+
+    updateWidth();
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(updateWidth);
+      observer.observe(el);
+      return () => observer.disconnect();
+    }
+    window.addEventListener('resize', updateWidth);
+    return () => window.removeEventListener('resize', updateWidth);
+  }, []);
+
+  // Build & smoothly update the D3.js real-time logarithmic frequency-curve chart
+  useEffect(() => {
+    const svgNode = svgRef.current;
+    if (!svgNode) return;
 
     const prefersReducedMotion =
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-    let rafId = 0;
-    let currentCycles = targetCyclesRef.current;
-    let currentTilt = targetTiltRef.current;
-    let phase = 0;
-    let lastTimestamp = performance.now();
+    const innerBottom = CHART_HEIGHT - MARGIN.bottom;
+    const innerTop = MARGIN.top;
+    const innerLeft = MARGIN.left;
+    const innerRight = chartWidth - MARGIN.right;
 
-    const drawFrame = (now: number) => {
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTimestamp) / 1000));
-      lastTimestamp = now;
+    const xScale = d3
+      .scaleLog()
+      .domain([PITCH_CURVE_MIN_HZ, PITCH_CURVE_MAX_HZ])
+      .range([innerLeft, innerRight]);
 
-      // Smoothly ease visual wave frequency & timbre when dragging the slider
-      const ease = prefersReducedMotion ? 1 : Math.min(1, dt * 14);
-      currentCycles += (targetCyclesRef.current - currentCycles) * ease;
-      currentTilt += (targetTiltRef.current - currentTilt) * ease;
+    const yScale = d3.scaleLinear().domain([0, 1.05]).range([innerBottom, innerTop]);
 
-      if (!prefersReducedMotion) {
-        const angularVelocity = (2.1 + currentCycles * 0.45) * targetSpeedRef.current;
-        phase = (phase + dt * angularVelocity) % (Math.PI * 2);
-      }
+    const strokeColor =
+      model.semitones < 0 ? '#0F2C59' : model.semitones > 0 ? '#C59648' : '#143B73';
+    const fillTopOpacity = model.semitones > 0 ? 0.24 : 0.16;
 
-      const dpr = window.devicePixelRatio || 1;
-      const rect = canvas.getBoundingClientRect();
-      const width = Math.max(160, Math.floor(rect.width));
-      const height = Math.max(44, Math.floor(rect.height));
+    const svg = d3.select(svgNode);
 
-      if (canvas.width !== width * dpr || canvas.height !== height * dpr) {
-        canvas.width = width * dpr;
-        canvas.height = height * dpr;
-      }
+    // One-time SVG layer scaffolding so subsequent pitch updates animate smoothly via D3 transitions
+    if (svg.select('g.pitch-root').empty()) {
+      const defs = svg.append('defs');
+      const grad = defs
+        .append('linearGradient')
+        .attr('id', `pitch-area-${gradientId}`)
+        .attr('x1', '0%')
+        .attr('y1', '0%')
+        .attr('x2', '0%')
+        .attr('y2', '100%');
+      grad.append('stop').attr('class', 'grad-top').attr('offset', '0%');
+      grad.append('stop').attr('class', 'grad-bottom').attr('offset', '100%').attr('stop-opacity', 0.01);
 
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, width, height);
+      const root = svg.append('g').attr('class', 'pitch-root');
+      root.append('g').attr('class', 'pitch-grid');
+      root.append('g').attr('class', 'pitch-axis');
+      root.append('path').attr('class', 'pitch-baseline-line').attr('fill', 'none');
+      root.append('path').attr('class', 'pitch-shifted-area');
+      root.append('path').attr('class', 'pitch-shifted-line').attr('fill', 'none');
+      root.append('g').attr('class', 'pitch-markers');
+      root.append('g').attr('class', 'pitch-hover').style('display', 'none');
+      root
+        .append('rect')
+        .attr('class', 'pitch-overlay')
+        .attr('fill', 'transparent')
+        .style('cursor', 'crosshair');
+    }
 
-      const centerY = height / 2;
-      const amplitude = height * 0.36;
-      const samples = 96;
+    svg.select('.grad-top').attr('stop-color', strokeColor).attr('stop-opacity', fillTopOpacity);
+    svg.select('.grad-bottom').attr('stop-color', strokeColor);
 
-      // Subtle center zero-axis line
-      ctx.beginPath();
-      ctx.strokeStyle = '#e2e8f0';
-      ctx.lineWidth = 1;
-      ctx.moveTo(0, centerY);
-      ctx.lineTo(width, centerY);
-      ctx.stroke();
+    // Subtle vertical log-frequency gridlines
+    const gridGroup = svg.select<SVGGElement>('g.pitch-grid');
+    gridGroup
+      .selectAll<SVGLineElement, number>('line.grid-v')
+      .data([...PITCH_CURVE_TICKS_HZ])
+      .join('line')
+      .attr('class', 'grid-v')
+      .attr('x1', (d) => xScale(d))
+      .attr('x2', (d) => xScale(d))
+      .attr('y1', innerTop)
+      .attr('y2', innerBottom)
+      .attr('stroke', '#e2e8f0')
+      .attr('stroke-width', 1)
+      .attr('stroke-dasharray', '2 2');
 
-      // Natural 0 st reference waveform (subtle dashed comparison guide when shifted)
-      const activeSt = targetSemitonesRef.current;
-      if (activeSt !== 0) {
-        ctx.save();
-        ctx.beginPath();
-        ctx.setLineDash([3, 3]);
-        ctx.strokeStyle = '#cbd5e1';
-        ctx.lineWidth = 1.1;
-        for (let i = 0; i <= samples; i++) {
-          const t = i / samples;
-          const x = t * width;
-          const y = centerY - samplePitchWaveY(t, 3.2, phase * 0.65, 0) * (amplitude * 0.78);
-          if (i === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        }
-        ctx.stroke();
-        ctx.restore();
-      }
+    // Bottom logarithmic frequency axis (Hz)
+    const xAxis = d3
+      .axisBottom<number>(xScale)
+      .tickValues([...PITCH_CURVE_TICKS_HZ])
+      .tickSize(0)
+      .tickPadding(6)
+      .tickFormat((d) => formatFrequencyTick(Number(d)));
 
-      // Active pitch waveform stroke + soft translucent area fill
-      const strokeColor =
-        activeSt < 0 ? '#3730a3' : activeSt > 0 ? '#0284c7' : '#1d4ed8';
-      const fillColor =
-        activeSt < 0
-          ? 'rgba(55, 48, 163, 0.08)'
-          : activeSt > 0
-            ? 'rgba(2, 132, 199, 0.09)'
-            : 'rgba(29, 78, 216, 0.08)';
+    const axisGroup = svg
+      .select<SVGGElement>('g.pitch-axis')
+      .attr('transform', `translate(0, ${innerBottom})`);
 
-      ctx.beginPath();
-      ctx.moveTo(0, centerY);
-      for (let i = 0; i <= samples; i++) {
-        const t = i / samples;
-        const x = t * width;
-        const y =
-          centerY - samplePitchWaveY(t, currentCycles, phase, currentTilt) * amplitude;
-        ctx.lineTo(x, y);
-      }
-      ctx.lineTo(width, centerY);
-      ctx.closePath();
-      ctx.fillStyle = fillColor;
-      ctx.fill();
+    axisGroup.call(xAxis);
+    axisGroup.select('.domain').attr('stroke', '#cbd5e1').attr('stroke-width', 1);
+    axisGroup
+      .selectAll('text')
+      .attr('fill', '#64748b')
+      .attr('font-size', '9.5px')
+      .attr('font-family', 'ui-monospace, SFMono-Regular, Menlo, monospace');
 
-      ctx.beginPath();
-      for (let i = 0; i <= samples; i++) {
-        const t = i / samples;
-        const x = t * width;
-        const y =
-          centerY - samplePitchWaveY(t, currentCycles, phase, currentTilt) * amplitude;
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.strokeStyle = strokeColor;
-      ctx.lineWidth = 2;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.stroke();
+    // Curve generators
+    const baselineLineGen = d3
+      .line<FrequencyCurvePoint>()
+      .x((d) => xScale(d.freqHz))
+      .y((d) => yScale(d.baselineNorm))
+      .curve(d3.curveCatmullRom.alpha(0.5));
 
-      if (!prefersReducedMotion) {
-        rafId = window.requestAnimationFrame(drawFrame);
-      }
-    };
+    const shiftedLineGen = d3
+      .line<FrequencyCurvePoint>()
+      .x((d) => xScale(d.freqHz))
+      .y((d) => yScale(d.shiftedNorm))
+      .curve(d3.curveCatmullRom.alpha(0.5));
 
-    drawStaticRef.current = prefersReducedMotion
-      ? () => drawFrame(performance.now())
-      : null;
+    const shiftedAreaGen = d3
+      .area<FrequencyCurvePoint>()
+      .x((d) => xScale(d.freqHz))
+      .y0(innerBottom)
+      .y1((d) => yScale(d.shiftedNorm))
+      .curve(d3.curveCatmullRom.alpha(0.5));
 
-    rafId = window.requestAnimationFrame(drawFrame);
+    const baselinePathData = baselineLineGen(model.points) ?? '';
+    const shiftedPathData = shiftedLineGen(model.points) ?? '';
+    const shiftedAreaData = shiftedAreaGen(model.points) ?? '';
+
+    const duration = initializedRef.current && !prefersReducedMotion ? 140 : 0;
+    initializedRef.current = true;
+
+    // Baseline 0 st reference curve (dashed comparison guide)
+    svg
+      .select<SVGPathElement>('path.pitch-baseline-line')
+      .attr('d', baselinePathData)
+      .attr('stroke', '#94a3b8')
+      .attr('stroke-width', 1.25)
+      .attr('stroke-dasharray', '3 3')
+      .attr('opacity', model.semitones === 0 ? 0.35 : 0.78);
+
+    // Active shifted output curve + translucent gradient fill
+    svg
+      .select<SVGPathElement>('path.pitch-shifted-area')
+      .interrupt()
+      .attr('fill', `url(#pitch-area-${gradientId})`)
+      .transition()
+      .duration(duration)
+      .ease(d3.easeCubicOut)
+      .attr('d', shiftedAreaData);
+
+    svg
+      .select<SVGPathElement>('path.pitch-shifted-line')
+      .interrupt()
+      .attr('stroke-width', 2.2)
+      .attr('stroke-linecap', 'round')
+      .attr('stroke-linejoin', 'round')
+      .transition()
+      .duration(duration)
+      .ease(d3.easeCubicOut)
+      .attr('stroke', strokeColor)
+      .attr('d', shiftedPathData);
+
+    // Fundamental (F0) & harmonic peak markers
+    const markersGroup = svg.select<SVGGElement>('g.pitch-markers');
+    const f0 = model.fundamentalMarker;
+    const f0X = xScale(f0.shiftedHz);
+    const f0Y = yScale(f0.shiftedNorm);
+    const baseF0X = xScale(f0.baseHz);
+    const baseF0Point = findNearestFrequencyPoint(model.points, f0.baseHz);
+    const baseF0Y = yScale(baseF0Point?.baselineNorm ?? f0.shiftedNorm);
+
+    // Vertical drop-line at shifted F0
+    markersGroup
+      .selectAll<SVGLineElement, number>('line.f0-guide')
+      .data([f0X])
+      .join('line')
+      .attr('class', 'f0-guide')
+      .attr('y1', f0Y)
+      .attr('y2', innerBottom)
+      .attr('stroke', strokeColor)
+      .attr('stroke-width', 1)
+      .attr('stroke-dasharray', '2 2')
+      .attr('opacity', 0.55)
+      .interrupt()
+      .transition()
+      .duration(duration)
+      .ease(d3.easeCubicOut)
+      .attr('x1', (d) => d)
+      .attr('x2', (d) => d);
+
+    // Subtle peak-to-peak shift bridge from baseline F0 to shifted F0 when pitch != 0
+    markersGroup
+      .selectAll<SVGLineElement, number>('line.f0-shift-bar')
+      .data(model.semitones !== 0 ? [1] : [])
+      .join('line')
+      .attr('class', 'f0-shift-bar')
+      .attr('x1', baseF0X)
+      .attr('y1', baseF0Y)
+      .attr('stroke', strokeColor)
+      .attr('stroke-width', 1.25)
+      .attr('stroke-dasharray', '2 2')
+      .attr('opacity', 0.55)
+      .interrupt()
+      .transition()
+      .duration(duration)
+      .ease(d3.easeCubicOut)
+      .attr('x2', f0X)
+      .attr('y2', f0Y);
+
+    // Hollow slate anchor dot at natural 0 st F0 peak when shifted
+    markersGroup
+      .selectAll<SVGCircleElement, number>('circle.f0-base-dot')
+      .data(model.semitones !== 0 ? [1] : [])
+      .join('circle')
+      .attr('class', 'f0-base-dot')
+      .attr('cx', baseF0X)
+      .attr('cy', baseF0Y)
+      .attr('r', 3)
+      .attr('fill', '#ffffff')
+      .attr('stroke', '#94a3b8')
+      .attr('stroke-width', 1.5);
+
+    // Secondary harmonic dots (2xF0, 3xF0)
+    markersGroup
+      .selectAll<SVGCircleElement, (typeof model.harmonicMarkers)[number]>('circle.harmonic-dot')
+      .data(model.harmonicMarkers.slice(1), (d) => d.label)
+      .join('circle')
+      .attr('class', 'harmonic-dot')
+      .attr('r', 2.6)
+      .attr('fill', '#ffffff')
+      .attr('stroke', strokeColor)
+      .attr('stroke-width', 1.5)
+      .interrupt()
+      .transition()
+      .duration(duration)
+      .ease(d3.easeCubicOut)
+      .attr('cx', (d) => xScale(d.shiftedHz))
+      .attr('cy', (d) => yScale(d.shiftedNorm));
+
+    // Primary fundamental F0 dot
+    markersGroup
+      .selectAll<SVGCircleElement, number>('circle.f0-dot')
+      .data([1])
+      .join('circle')
+      .attr('class', 'f0-dot')
+      .attr('r', 4)
+      .attr('fill', strokeColor)
+      .attr('stroke', '#ffffff')
+      .attr('stroke-width', 1.75)
+      .interrupt()
+      .transition()
+      .duration(duration)
+      .ease(d3.easeCubicOut)
+      .attr('cx', f0X)
+      .attr('cy', f0Y);
+
+    // Compact F0 label badge positioned cleanly beside the fundamental peak
+    const labelAnchor = f0X > innerRight - 64 ? 'end' : 'start';
+    const labelOffset = labelAnchor === 'end' ? -7 : 7;
+    markersGroup
+      .selectAll<SVGTextElement, number>('text.f0-label')
+      .data([1])
+      .join('text')
+      .attr('class', 'f0-label')
+      .attr('text-anchor', labelAnchor)
+      .attr('font-size', '9.5px')
+      .attr('font-weight', '700')
+      .attr('font-family', 'ui-monospace, SFMono-Regular, Menlo, monospace')
+      .attr('fill', model.semitones > 0 ? '#916726' : strokeColor)
+      .text(`F0 ${f0.shiftedHz}Hz`)
+      .interrupt()
+      .transition()
+      .duration(duration)
+      .ease(d3.easeCubicOut)
+      .attr('x', f0X + labelOffset)
+      .attr('y', Math.max(innerTop - 3, f0Y - 6));
+
+    // Interactive pointer hover crosshair & readout
+    const hoverGroup = svg.select<SVGGElement>('g.pitch-hover');
+    if (hoverGroup.select('line.hover-line').empty()) {
+      hoverGroup
+        .append('line')
+        .attr('class', 'hover-line')
+        .attr('y1', innerTop)
+        .attr('y2', innerBottom)
+        .attr('stroke', '#64748b')
+        .attr('stroke-width', 1)
+        .attr('stroke-dasharray', '2 2');
+      hoverGroup
+        .append('circle')
+        .attr('class', 'hover-dot')
+        .attr('r', 3.5)
+        .attr('fill', '#ffffff')
+        .attr('stroke-width', 2);
+    }
+
+    svg
+      .select<SVGRectElement>('rect.pitch-overlay')
+      .attr('x', innerLeft)
+      .attr('y', innerTop)
+      .attr('width', Math.max(10, innerRight - innerLeft))
+      .attr('height', Math.max(10, innerBottom - innerTop))
+      .on('mousemove', (event: MouseEvent) => {
+        const [mx] = d3.pointer(event);
+        const clampedX = Math.max(innerLeft, Math.min(innerRight, mx));
+        const targetHz = xScale.invert(clampedX);
+        const nearest = findNearestFrequencyPoint(model.points, targetHz);
+        if (!nearest) return;
+
+        const px = xScale(nearest.freqHz);
+        const py = yScale(nearest.shiftedNorm);
+        hoverGroup.style('display', null);
+        hoverGroup.select('line.hover-line').attr('x1', px).attr('x2', px);
+        hoverGroup.select('circle.hover-dot').attr('cx', px).attr('cy', py).attr('stroke', strokeColor);
+        setHoveredPoint(nearest);
+      })
+      .on('mouseleave', () => {
+        hoverGroup.style('display', 'none');
+        setHoveredPoint(null);
+      });
+
     return () => {
-      drawStaticRef.current = null;
-      if (rafId) window.cancelAnimationFrame(rafId);
+      svg.selectAll('*').interrupt();
     };
-  }, []);
+  }, [model, chartWidth, gradientId]);
 
-  useEffect(() => {
-    drawStaticRef.current?.();
-  }, [profile.cycles, profile.harmonicTilt, profile.semitones]);
-
-  const ratioFormatted = `${profile.ratio.toFixed(2)}x`;
+  const ratioFormatted = `${model.ratio.toFixed(2)}×`;
+  const deltaFormatted =
+    model.deltaHz > 0 ? `+${model.deltaHz} Hz` : model.deltaHz < 0 ? `${model.deltaHz} Hz` : '0 Hz';
+  const accentTextClass =
+    model.semitones < 0
+      ? 'text-navy-900'
+      : model.semitones > 0
+        ? 'text-gold-700'
+        : 'text-navy-700';
 
   return (
     <div
+      ref={containerRef}
       data-testid="pitch-wave-visualizer"
-      data-pitch-semitones={String(profile.semitones)}
-      data-estimated-hz={String(profile.estimatedHz)}
-      className="rounded-lg bg-white border border-slate-200 px-2.5 py-2 space-y-1"
+      data-engine="d3"
+      data-pitch-semitones={String(model.semitones)}
+      data-estimated-hz={String(model.shiftedHz)}
+      data-delta-hz={String(model.deltaHz)}
+      data-speed={speed.toFixed(2)}
+      className="rounded-xl bg-white border border-slate-200/90 px-3 py-2.5 space-y-1.5 shadow-2xs"
     >
-      <div className="flex items-center justify-between gap-2 text-[11px]">
-        <span
-          className={`font-medium ${
-            profile.semitones < 0
-              ? 'text-indigo-700'
-              : profile.semitones > 0
-                ? 'text-sky-700'
-                : 'text-blue-700'
-          }`}
-        >
-          {profile.toneLabel}
-        </span>
-        <span className="font-mono tabular-nums text-slate-500">
-          ~{profile.estimatedHz} Hz · {ratioFormatted}
-        </span>
+      {/* Top Metric / Hover Readout Header */}
+      <div className="flex items-center justify-between gap-2 text-[11px] min-h-[16px]">
+        {hoveredPoint ? (
+          <>
+            <span className="font-mono tabular-nums font-semibold text-navy-900">
+              {Math.round(hoveredPoint.freqHz)} Hz
+            </span>
+            <span className="font-mono tabular-nums text-slate-600 truncate">
+              Out {hoveredPoint.shiftedDb.toFixed(1)} dB · Base {hoveredPoint.baselineDb.toFixed(1)} dB
+            </span>
+          </>
+        ) : (
+          <>
+            <span className={`font-semibold truncate ${accentTextClass}`}>
+              {model.toneLabel}
+            </span>
+            <span className="font-mono tabular-nums text-slate-500 whitespace-nowrap">
+              ~{model.shiftedHz} Hz ({deltaFormatted}) · {ratioFormatted}
+            </span>
+          </>
+        )}
       </div>
-      <canvas
-        ref={canvasRef}
-        aria-label={`Live pitch wave preview: ${profile.toneLabel}, approximately ${profile.estimatedHz} Hz`}
-        className="w-full h-11 block"
+
+      {/* D3.js Logarithmic Frequency Curve SVG */}
+      <svg
+        ref={svgRef}
+        width={chartWidth}
+        height={CHART_HEIGHT}
+        viewBox={`0 0 ${chartWidth} ${CHART_HEIGHT}`}
+        role="img"
+        aria-label={`D3 real-time voice pitch frequency curve: ${model.toneLabel}, fundamental shifted from ${model.baseHz} Hz to ${model.shiftedHz} Hz (${model.semitones} semitones, ${ratioFormatted})`}
+        className="w-full h-[116px] block select-none overflow-visible"
       />
+
+      {/* Compact Curve Legend */}
+      <div className="flex items-center justify-between gap-2 pt-0.5 text-[10px] text-slate-500">
+        <div className="flex items-center gap-3">
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              aria-hidden="true"
+              className="w-3.5 border-t border-dashed border-slate-400 inline-block"
+            />
+            <span>Natural (0 st)</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              aria-hidden="true"
+              className={`w-3.5 h-0.5 rounded-full inline-block ${
+                model.semitones > 0 ? 'bg-gold-500' : 'bg-navy-700'
+              }`}
+            />
+            <span className="font-medium text-slate-700">Shifted Curve</span>
+          </span>
+        </div>
+        <span className="font-mono text-[10px] text-slate-400">Hz (Log)</span>
+      </div>
     </div>
   );
 }

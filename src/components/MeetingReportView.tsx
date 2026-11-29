@@ -37,6 +37,7 @@ import {
   formatMeetingReportAsMarkdown,
   normalizeAudioMimeType,
 } from '../utils/meetingUtils';
+import { AlertBanner, IconBadge, StudioButton } from './ui/StudioUI';
 
 interface MeetingReportViewProps {
   savedReports: MeetingReport[];
@@ -250,7 +251,7 @@ export function MeetingReportView({
         const barH = Math.max(4, Math.round(normalized * (h - 8)));
         const x = i * (barW + gap);
         const y = (h - barH) / 2;
-        ctx.fillStyle = normalized > 0.18 ? '#1d4ed8' : '#94a3b8';
+        ctx.fillStyle = normalized > 0.18 ? '#143B73' : '#94A3B8';
         ctx.fillRect(x, y, barW, barH);
       }
       levelRafRef.current = requestAnimationFrame(renderFrame);
@@ -675,7 +676,7 @@ export function MeetingReportView({
       />
 
       {/* Contextual Page Header */}
-      <div className="print:hidden flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
+      <div className="print:hidden flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200/90">
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex items-center gap-2">
             <label htmlFor="meeting-title-input" className="sr-only">
@@ -688,7 +689,7 @@ export function MeetingReportView({
               onChange={(e) => setMeetingTitle(e.target.value)}
               placeholder="Untitled Meeting Report"
               maxLength={160}
-              className="w-full max-w-xl bg-transparent text-xl sm:text-2xl font-bold tracking-tight text-slate-900 placeholder:text-slate-400 border border-transparent hover:border-slate-200 focus:border-blue-600 focus:bg-white rounded-lg px-2 py-1 -ml-2 transition-colors focus:outline-none"
+              className="w-full max-w-xl bg-transparent text-xl sm:text-2xl font-bold tracking-tight text-navy-950 placeholder:text-slate-400 border border-transparent hover:border-slate-200 focus:border-navy-700 focus:bg-white rounded-xl px-2 py-1 -ml-2 transition-colors focus:outline-none"
             />
           </div>
           <p className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -700,31 +701,27 @@ export function MeetingReportView({
             {currentReport && (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="text-emerald-700 font-medium">Report ready</span>
+                <span className="text-emerald-700 font-semibold">Report ready</span>
               </>
             )}
           </p>
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={handleStartNewMeeting}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg transition-colors whitespace-nowrap"
-          >
+          <StudioButton variant="secondary" size="sm" onClick={handleStartNewMeeting}>
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
             <span>New Meeting</span>
-          </button>
+          </StudioButton>
 
-          <button
-            type="button"
+          <StudioButton
+            variant="primary"
+            size="sm"
             onClick={() => void handleConvertTranscriptToReport()}
             disabled={
               isConverting ||
               isTranscribing ||
               transcript.trim().length < MIN_MEETING_TRANSCRIPT_CHARS
             }
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
           >
             {isConverting ? (
               <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
@@ -732,43 +729,25 @@ export function MeetingReportView({
               <Sparkles className="w-4 h-4" aria-hidden="true" />
             )}
             <span>{isConverting ? 'Converting...' : 'Convert to Report'}</span>
-          </button>
+          </StudioButton>
         </div>
       </div>
 
       {/* Inline Feedback Banners */}
       {errorMessage && (
-        <div
-          role="alert"
-          className="flex items-center justify-between gap-3 px-4 py-3 bg-red-50 border border-red-200 rounded-xl text-xs sm:text-sm text-red-800"
-        >
-          <span>{errorMessage}</span>
-          <button
-            type="button"
-            onClick={() => setErrorMessage(null)}
-            aria-label="Dismiss error"
-            className="p-1 text-red-700 hover:text-red-900 rounded-md shrink-0"
-          >
-            <X className="w-4 h-4" aria-hidden="true" />
-          </button>
-        </div>
+        <AlertBanner
+          tone="error"
+          message={errorMessage}
+          onDismiss={() => setErrorMessage(null)}
+        />
       )}
 
       {statusNotice && !errorMessage && (
-        <div
-          role="status"
-          className="flex items-center justify-between gap-3 px-4 py-2.5 bg-blue-50/70 border border-blue-200/80 rounded-xl text-xs text-blue-900"
-        >
-          <span>{statusNotice}</span>
-          <button
-            type="button"
-            onClick={() => setStatusNotice(null)}
-            aria-label="Dismiss notice"
-            className="p-1 text-blue-700 hover:text-blue-900 rounded-md shrink-0"
-          >
-            <X className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
-        </div>
+        <AlertBanner
+          tone="info"
+          message={statusNotice}
+          onDismiss={() => setStatusNotice(null)}
+        />
       )}
 
       {/* Main Two-Column Studio Grid */}
@@ -776,11 +755,13 @@ export function MeetingReportView({
         {/* Left Rail: Recorder, Report Settings, Saved Reports */}
         <div className="print:hidden w-full xl:w-[388px] xl:shrink-0 space-y-4">
           {/* Card 1: Microphone Recorder & Audio Upload */}
-          <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-4">
+          <section className="bg-white border border-slate-200/90 rounded-2xl shadow-[0_1px_3px_rgba(15,44,89,0.04)] p-4 space-y-4">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Mic className="w-4 h-4 text-blue-700" aria-hidden="true" />
-                <h2 className="text-sm font-semibold text-slate-900">Record Meeting Audio</h2>
+              <div className="flex items-center gap-2.5">
+                <IconBadge tone="navy" size="sm">
+                  <Mic className="w-4 h-4" />
+                </IconBadge>
+                <h2 className="text-sm font-bold text-navy-950">Record Meeting Audio</h2>
               </div>
               <span
                 className={`text-xs font-medium ${
@@ -894,7 +875,7 @@ export function MeetingReportView({
                     type="button"
                     onClick={() => void handleTranscribeRecording()}
                     disabled={isTranscribing || isConverting}
-                    className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
+                    className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-white bg-navy-700 hover:bg-navy-800 disabled:opacity-60 rounded-xl transition-colors whitespace-nowrap"
                   >
                     {isTranscribing ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
@@ -911,7 +892,7 @@ export function MeetingReportView({
                     disabled={isTranscribing}
                     aria-label="Discard recorded audio"
                     title="Discard recording"
-                    className="w-10 h-10 inline-flex items-center justify-center text-slate-500 hover:text-red-600 bg-white hover:bg-red-50 border border-slate-200 rounded-lg transition-colors shrink-0"
+                    className="w-10 h-10 inline-flex items-center justify-center text-slate-500 hover:text-red-600 bg-white hover:bg-red-50 border border-slate-200 rounded-xl transition-colors shrink-0"
                   >
                     <Trash2 className="w-4 h-4" aria-hidden="true" />
                   </button>
@@ -924,15 +905,15 @@ export function MeetingReportView({
                 type="checkbox"
                 checked={autoConvertAfterTranscribe}
                 onChange={(e) => setAutoConvertAfterTranscribe(e.target.checked)}
-                className="w-3.5 h-3.5 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                className="w-3.5 h-3.5 rounded border-slate-300 text-navy-700 focus:ring-navy-700"
               />
-              <span>Auto-convert transcript into a structured report</span>
+              <span>Automatically convert transcript into a structured report</span>
             </label>
           </section>
 
           {/* Card 2: Report Configuration & Sample Loader */}
-          <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-4">
-            <h2 className="text-sm font-semibold text-slate-900">Report Settings</h2>
+          <section className="bg-white border border-slate-200/90 rounded-2xl shadow-[0_1px_3px_rgba(15,44,89,0.04)] p-4 space-y-4">
+            <h2 className="text-sm font-bold text-navy-950">Report Settings</h2>
 
             <div className="space-y-1.5">
               <span className="block text-xs font-medium text-slate-600">Report Language</span>
@@ -1003,17 +984,17 @@ export function MeetingReportView({
           </section>
 
           {/* Card 3: Saved Meeting Reports */}
-          <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+          <section className="bg-white border border-slate-200/90 rounded-2xl shadow-[0_1px_3px_rgba(15,44,89,0.04)] p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-slate-900">Saved Reports</h2>
-              <span className="text-xs font-mono tabular-nums text-slate-400">
+              <h2 className="text-sm font-bold text-navy-950">Saved Reports</h2>
+              <span className="text-xs font-mono tabular-nums text-gold-700 font-semibold">
                 {savedReports.length}
               </span>
             </div>
 
             {savedReports.length === 0 ? (
-              <p className="text-xs text-slate-500 py-2">
-                Converted meeting reports appear here automatically and sync across sessions.
+              <p className="text-xs text-slate-500 py-2 leading-relaxed">
+                Converted meeting reports appear here automatically and sync across your sessions.
               </p>
             ) : (
               <ul className="divide-y divide-slate-100 max-h-64 overflow-y-auto -mx-1 px-1">
@@ -1028,9 +1009,9 @@ export function MeetingReportView({
                       <button
                         type="button"
                         onClick={() => handleLoadSavedReport(report)}
-                        className={`flex-1 min-w-0 text-left px-2.5 py-1.5 rounded-lg transition-colors ${
+                        className={`flex-1 min-w-0 text-left px-2.5 py-1.5 rounded-xl transition-colors ${
                           isActive
-                            ? 'bg-blue-50 text-blue-900'
+                            ? 'bg-navy-50 text-navy-900'
                             : 'hover:bg-slate-50 text-slate-800'
                         }`}
                       >
@@ -1052,7 +1033,7 @@ export function MeetingReportView({
                           void onDeleteReport(report.id);
                         }}
                         aria-label={`Delete report ${report.title}`}
-                        className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors shrink-0"
+                        className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors shrink-0"
                       >
                         <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                       </button>
@@ -1065,7 +1046,7 @@ export function MeetingReportView({
         </div>
 
         {/* Right Stage: Structured Meeting Report & Transcript Editor */}
-        <section className="flex-1 min-w-0 w-full bg-white border border-slate-200 print:border-0 rounded-xl overflow-hidden">
+        <section className="flex-1 min-w-0 w-full bg-white border border-slate-200/90 print:border-0 rounded-2xl shadow-[0_1px_3px_rgba(15,44,89,0.04)] overflow-hidden">
           {/* Workspace Tab & Export Bar */}
           <div className="print:hidden px-4 sm:px-5 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <div role="tablist" aria-label="Meeting workspace view" className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
@@ -1144,7 +1125,7 @@ export function MeetingReportView({
                         .join('\n\n'),
                     )
                   }
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:text-blue-800 bg-blue-50/70 hover:bg-blue-100/70 border border-blue-200/80 rounded-lg transition-colors whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-gold-800 hover:text-gold-900 bg-gold-50 hover:bg-gold-100 border border-gold-200/90 rounded-lg transition-colors whitespace-nowrap"
                 >
                   <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Narrate Briefing</span>
@@ -1244,9 +1225,12 @@ export function MeetingReportView({
                       {currentReport.decisions.map((decision, index) => (
                         <li
                           key={index}
-                          className="border-l-2 border-blue-700 bg-slate-50/80 pl-3.5 pr-3 py-2 text-sm text-slate-800 rounded-r-md"
+                          className="flex items-start gap-2.5 bg-canvas border border-slate-200/80 px-3.5 py-2.5 text-sm text-navy-950 rounded-xl"
                         >
-                          {decision}
+                          <span className="w-5 h-5 rounded-md bg-gold-50 border border-gold-200 text-gold-800 text-[11px] font-bold font-mono inline-flex items-center justify-center shrink-0 mt-0.5">
+                            {index + 1}
+                          </span>
+                          <span>{decision}</span>
                         </li>
                       ))}
                     </ul>
@@ -1297,7 +1281,7 @@ export function MeetingReportView({
                                   checked={item.completed}
                                   onChange={() => void handleToggleActionItem(item.id)}
                                   aria-label={`Mark action item complete: ${item.task}`}
-                                  className="mt-0.5 w-4 h-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600 cursor-pointer"
+                                  className="mt-0.5 w-4 h-4 rounded border-slate-300 text-navy-700 accent-navy-700 focus:ring-navy-600 cursor-pointer"
                                 />
                               </td>
                               <td
@@ -1350,67 +1334,67 @@ export function MeetingReportView({
               </article>
             ) : (
               <div className="px-6 py-14 text-center max-w-lg mx-auto space-y-5">
-                <div className="w-11 h-11 rounded-xl bg-slate-100 text-slate-500 mx-auto flex items-center justify-center">
-                  <FileText className="w-5 h-5" aria-hidden="true" />
-                </div>
+                <IconBadge tone="gold" size="lg" className="mx-auto">
+                  <FileText className="w-5 h-5" />
+                </IconBadge>
                 <div className="space-y-1.5">
-                  <h3 className="text-base font-semibold text-slate-900">
-                    Record a meeting to generate a structured report
+                  <h3 className="text-base sm:text-lg font-bold text-navy-950">
+                    Record a meeting to build a structured report
                   </h3>
-                  <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
+                  <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
                     Capture live audio with your microphone or upload an existing recording. Samleng
-                    transcribes Khmer and English speech, then builds an executive summary, key
-                    decisions, and trackable action items.
+                    Studio transcribes Khmer and English speech, then produces an executive summary,
+                    key decisions, and trackable action items.
                   </p>
                 </div>
 
-                <div className="grid grid-cols-3 gap-3 pt-2 text-left">
-                  <div className="p-3 rounded-lg bg-slate-50 border border-slate-200/70">
-                    <div className="text-[11px] font-mono text-slate-400">01</div>
-                    <div className="text-xs font-semibold text-slate-800 mt-1">Record Audio</div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 text-left">
+                  <div className="p-3.5 rounded-xl bg-canvas border border-slate-200/80">
+                    <div className="text-[11px] font-mono font-semibold text-gold-700">01</div>
+                    <div className="text-xs font-bold text-navy-950 mt-1">Record Audio</div>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      Live mic capture or file upload
+                      Live microphone or file upload
                     </p>
                   </div>
-                  <div className="p-3 rounded-lg bg-slate-50 border border-slate-200/70">
-                    <div className="text-[11px] font-mono text-slate-400">02</div>
-                    <div className="text-xs font-semibold text-slate-800 mt-1">Transcribe</div>
+                  <div className="p-3.5 rounded-xl bg-canvas border border-slate-200/80">
+                    <div className="text-[11px] font-mono font-semibold text-gold-700">02</div>
+                    <div className="text-xs font-bold text-navy-950 mt-1">Transcribe</div>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      Accurate Khmer & English text
+                      Accurate Khmer &amp; English text
                     </p>
                   </div>
-                  <div className="p-3 rounded-lg bg-slate-50 border border-slate-200/70">
-                    <div className="text-[11px] font-mono text-slate-400">03</div>
-                    <div className="text-xs font-semibold text-slate-800 mt-1">Export Report</div>
+                  <div className="p-3.5 rounded-xl bg-canvas border border-slate-200/80">
+                    <div className="text-[11px] font-mono font-semibold text-gold-700">03</div>
+                    <div className="text-xs font-bold text-navy-950 mt-1">Export Report</div>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      Decisions, owners & Markdown
+                      Decisions, owners &amp; Markdown
                     </p>
                   </div>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
-                  <button
-                    type="button"
+                  <StudioButton
+                    variant="secondary"
+                    size="sm"
                     onClick={() => handleLoadSample(SAMPLE_MEETING_TRANSCRIPTS[0].id)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg transition-colors"
                   >
                     <span>Load Sample Meeting</span>
-                  </button>
-                  <button
-                    type="button"
+                  </StudioButton>
+                  <StudioButton
+                    variant="gold"
+                    size="sm"
                     onClick={() => setRightTab('transcript')}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg transition-colors"
                   >
                     <span>Paste Transcript Manually</span>
-                  </button>
+                  </StudioButton>
                 </div>
               </div>
             )
           ) : (
             <div className="p-4 sm:p-5 space-y-3">
               <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
-                <label htmlFor="meeting-transcript-editor" className="font-medium text-slate-700">
-                  Meeting Transcript (Khmer & English)
+                <label htmlFor="meeting-transcript-editor" className="font-semibold text-navy-900">
+                  Meeting Transcript (Khmer &amp; English)
                 </label>
                 <span className="font-mono tabular-nums">
                   {transcript.length.toLocaleString()} / {MAX_MEETING_TRANSCRIPT_CHARS.toLocaleString()}{' '}
@@ -1422,12 +1406,12 @@ export function MeetingReportView({
                 value={transcript}
                 onChange={(e) => setTranscript(e.target.value.slice(0, MAX_MEETING_TRANSCRIPT_CHARS))}
                 rows={16}
-                placeholder="Start recording your meeting on the left and click Transcribe Audio, or paste/edit your meeting transcript here..."
-                className="w-full min-h-[360px] p-3.5 text-sm leading-relaxed text-slate-900 bg-slate-50/70 border border-slate-200 rounded-lg focus:bg-white focus:border-blue-600 focus:outline-none resize-y"
+                placeholder="Record your meeting on the left and click Transcribe Audio, or paste and edit your transcript here..."
+                className="w-full min-h-[360px] p-3.5 text-sm leading-relaxed text-slate-900 bg-canvas/70 border border-slate-200 rounded-xl focus:bg-white focus:border-navy-700 focus:ring-2 focus:ring-navy-700/15 focus:outline-none resize-y"
               />
               <div className="flex items-center justify-between gap-3 pt-1">
                 <span className="text-xs text-slate-500">
-                  Edit speaker names or fix terms, then click Convert to Report above.
+                  Refine speaker names or terminology, then click Convert to Report above.
                 </span>
               </div>
             </div>

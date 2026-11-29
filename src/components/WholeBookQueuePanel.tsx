@@ -61,14 +61,14 @@ export function WholeBookQueuePanel({
     <section
       aria-label="Uploaded whole book chapter queue"
       data-testid="whole-book-queue-panel"
-      className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+      className="bg-white border border-slate-200/90 rounded-2xl shadow-[0_1px_3px_rgba(15,44,89,0.04)] overflow-hidden"
     >
       {/* Header Summary & Batch Actions */}
-      <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
+      <div className="px-4 py-3.5 border-b border-slate-200/90 bg-canvas/80 flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 min-w-0">
-            <BookOpen className="w-4 h-4 text-blue-700 shrink-0" aria-hidden="true" />
-            <h2 className="text-xs sm:text-sm font-bold text-slate-900 font-khmer truncate">
+            <BookOpen className="w-4 h-4 text-navy-700 shrink-0" aria-hidden="true" />
+            <h2 className="text-xs sm:text-sm font-bold text-navy-950 font-khmer truncate">
               {book.title}
             </h2>
           </div>
@@ -111,7 +111,7 @@ export function WholeBookQueuePanel({
               data-testid="record-all-chapters-btn"
               disabled={isGeneratingAudio || isConvertingScript || remainingCount === 0}
               onClick={onStartBatchRecord}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-900 bg-blue-50 hover:bg-blue-100 border border-blue-200 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-navy-800 bg-navy-50 hover:bg-navy-100 border border-navy-200/80 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
             >
               <Headphones className="w-3.5 h-3.5" aria-hidden="true" />
               <span>
@@ -132,7 +132,7 @@ export function WholeBookQueuePanel({
               data-testid="merge-full-audiobook-btn"
               disabled={isMergingBook || isBatchRecording}
               onClick={onMergeFullAudiobook}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-navy-700 hover:bg-navy-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
             >
               {isMergingBook ? (
                 <>
@@ -154,7 +154,7 @@ export function WholeBookQueuePanel({
             disabled={isBatchRecording}
             aria-label="Close uploaded book"
             title="Close uploaded book"
-            className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-200/70 disabled:opacity-40 rounded-lg transition-colors"
+            className="p-1.5 text-slate-500 hover:text-navy-900 hover:bg-slate-200/70 disabled:opacity-40 rounded-lg transition-colors"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -163,9 +163,9 @@ export function WholeBookQueuePanel({
 
       {/* Live Batch Progress Strip */}
       {isBatchRecording && batchProgress && (
-        <div className="px-4 py-2 bg-blue-50/70 border-b border-blue-100 flex items-center justify-between gap-3 text-xs text-blue-900">
+        <div className="px-4 py-2 bg-navy-50/70 border-b border-navy-100 flex items-center justify-between gap-3 text-xs text-navy-900">
           <div className="flex items-center gap-2 min-w-0">
-            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-blue-700" aria-hidden="true" />
+            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-navy-700" aria-hidden="true" />
             <span className="truncate font-khmer">
               Recording chapter {batchProgress.current} of {batchProgress.total}:{' '}
               <strong className="font-semibold">{batchProgress.chapterTitle}</strong>
@@ -187,8 +187,8 @@ export function WholeBookQueuePanel({
           return (
             <div
               key={chapter.id}
-              className={`px-4 py-2 flex items-center justify-between gap-3 transition-colors ${
-                isActive ? 'bg-blue-50/60' : 'hover:bg-slate-50'
+              className={`px-4 py-2.5 flex items-center justify-between gap-3 transition-colors ${
+                isActive ? 'bg-navy-50/60' : 'hover:bg-slate-50'
               }`}
             >
               <button
@@ -199,14 +199,14 @@ export function WholeBookQueuePanel({
               >
                 <span
                   className={`text-[11px] font-mono tabular-nums w-6 shrink-0 ${
-                    isActive ? 'font-bold text-blue-700' : 'text-slate-400'
+                    isActive ? 'font-bold text-gold-700' : 'text-slate-400'
                   }`}
                 >
                   {String(chapter.index + 1).padStart(2, '0')}
                 </span>
                 <span
                   className={`text-xs font-khmer truncate ${
-                    isActive ? 'font-semibold text-blue-950' : 'font-medium text-slate-800'
+                    isActive ? 'font-semibold text-navy-950' : 'font-medium text-slate-800'
                   }`}
                 >
                   {chapter.title}

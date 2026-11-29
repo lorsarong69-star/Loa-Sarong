@@ -18,6 +18,7 @@ import {
   formatFileSize,
   qualityLabel,
 } from '../utils/audioUtils';
+import { IconBadge, StudioButton } from './ui/StudioUI';
 
 interface WaveformPlayerProps {
   clip: GeneratedClip | null;
@@ -140,7 +141,7 @@ export function WaveformPlayer({
       const x = index * (barWidth + gap);
       const barHeight = Math.max(4, amp * (height - 10));
       const barRatio = index / peaks.length;
-      ctx.fillStyle = barRatio <= progress ? '#1d4ed8' : '#cbd5e1';
+      ctx.fillStyle = barRatio <= progress ? '#143B73' : '#CBD5E1';
       const y = centerY - barHeight / 2;
       ctx.beginPath();
       ctx.roundRect(x, y, barWidth, barHeight, 2);
@@ -202,17 +203,17 @@ export function WaveformPlayer({
     return (
       <section
         aria-label="Audio output preview"
-        className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
+        className="bg-white border border-slate-200/90 rounded-2xl shadow-[0_1px_3px_rgba(15,44,89,0.04)] p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
       >
         <div className="flex items-start gap-3.5">
-          <div className="w-10 h-10 rounded-lg bg-slate-100 flex items-center justify-center shrink-0 text-slate-500">
-            <AudioLines className="w-5 h-5" aria-hidden="true" />
-          </div>
+          <IconBadge tone="gold" size="md">
+            <AudioLines className="w-5 h-5" />
+          </IconBadge>
           <div>
-            <h3 className="text-sm font-semibold text-slate-900">
+            <h3 className="text-sm font-bold text-navy-950">
               Studio Output &amp; Multi-Format Export
             </h3>
-            <p className="text-xs text-slate-500 mt-0.5 max-w-xl">
+            <p className="text-xs text-slate-600 mt-0.5 max-w-xl leading-relaxed">
               Generate your script above to inspect the live waveform, audition playback, and download mastered files in MP3, WAV, OGG, FLAC, or M4A.
             </p>
           </div>
@@ -228,7 +229,7 @@ export function WaveformPlayer({
     <section
       aria-label="Generated audio player and export options"
       data-testid="waveform-player"
-      className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+      className="bg-white border border-slate-200/90 rounded-2xl shadow-[0_1px_3px_rgba(15,44,89,0.04)] overflow-hidden"
     >
       {audioUrl && (
         <audio
@@ -251,9 +252,9 @@ export function WaveformPlayer({
       )}
 
       {/* Header metadata bar */}
-      <div className="px-5 py-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+      <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="text-sm font-semibold text-slate-900 truncate font-khmer">
+          <h3 className="text-sm font-bold text-navy-950 truncate font-khmer">
             {clip.title}
           </h3>
           <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
@@ -264,7 +265,7 @@ export function WaveformPlayer({
             <span aria-hidden="true">·</span>
             <span className="capitalize">{clip.deliveryStyle}</span>
             <span aria-hidden="true">·</span>
-            <span className="font-mono tabular-nums">{clip.speed.toFixed(2)}x</span>
+            <span className="font-mono tabular-nums">{clip.speed.toFixed(2)}×</span>
             <span aria-hidden="true">·</span>
             <span className="font-mono tabular-nums">
               {formatFileSize(clip.wavSizeBytes)} master WAV
@@ -272,11 +273,11 @@ export function WaveformPlayer({
           </div>
         </div>
 
-        <button
-          type="button"
+        <StudioButton
+          variant="primary"
+          size="sm"
           onClick={() => void onDownloadFormat(clip, selectedFormat, selectedQuality)}
           disabled={downloadingFormat !== null}
-          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
         >
           {downloadingFormat === selectedFormat ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
@@ -286,7 +287,7 @@ export function WaveformPlayer({
           <span>
             Download {selectedFormat.toUpperCase()} ({qualityLabel(selectedQuality, selectedFormat)})
           </span>
-        </button>
+        </StudioButton>
       </div>
 
       {/* Waveform and playback controls */}
@@ -305,7 +306,7 @@ export function WaveformPlayer({
               type="button"
               onClick={() => void togglePlayback()}
               aria-label={isPlaying ? 'Pause audio' : 'Play audio'}
-              className="w-11 h-11 rounded-lg bg-slate-900 hover:bg-slate-800 text-white flex items-center justify-center transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+              className="w-11 h-11 rounded-xl bg-navy-800 hover:bg-navy-900 text-white flex items-center justify-center transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-navy-700 shadow-xs"
             >
               {isPlaying ? (
                 <Pause className="w-4 h-4 fill-current" aria-hidden="true" />
@@ -379,7 +380,7 @@ export function WaveformPlayer({
                   type="button"
                   disabled={downloadingFormat !== null}
                   onClick={() => void onDownloadFormat(clip, fmt.id, selectedQuality)}
-                  className="inline-flex items-center gap-1 py-1 text-xs font-medium text-slate-600 hover:text-blue-700 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 rounded"
+                  className="inline-flex items-center gap-1 py-1 text-xs font-semibold text-slate-600 hover:text-navy-700 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-navy-700 rounded"
                 >
                   {isConverting ? (
                     <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />

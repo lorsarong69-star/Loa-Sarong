@@ -22,3 +22,5 @@
 10. **Immutable Field Tampering**: Updating `/users/alice/clips/clip-1` to mutate `userId` or `createdAt`.
 11. **Value Poisoning on Allowed Update Field**: Updating `/users/alice` `defaultFormat` to `"exe"` or `defaultSpeed` to `99`.
 12. **Invalid Video Aspect Ratio Injection**: Creating `/users/alice/videos/vid-1` with `aspectRatio: "4:3"` or `prompt.length === 1001`.
+13. **SongRecord Oversized Lyrics / Array Poisoning**: Creating `/users/alice/songs/song-1` with `lyricsText.length > 3500`, `chords.size() > 16`, `bpm = 300`, or injecting a shadow field (`isFeatured: true`).
+14. **Cross-User Song Access**: Authenticated user `bob` reading, listing, or deleting `/users/alice/songs/song-1`.

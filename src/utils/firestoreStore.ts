@@ -40,9 +40,20 @@ import type {
   MeetingReport,
   MeetingReportTemplate,
 } from '../types/meeting';
+import type {
+  GeneratedSong,
+  SongGenreId,
+  SongLanguage,
+  SongMoodId,
+  SongVocalMode,
+} from '../types/song';
 import { clampAudioSettings } from './audioUtils';
 import { prepareProjectForFirestoreSync } from './bookUtils';
 import { normalizeMeetingReportPayload } from './meetingUtils';
+import {
+  clampSongBpm,
+  parseLyricsToSections,
+} from './songUtils';
 import { OperationType, handleFirestoreError } from './firestoreErrors';
 
 // Verbatim limits & enums synchronized with firebase-blueprint.json & firestore.rules
@@ -656,6 +667,176 @@ export async function deleteFirestoreMeetingReport(uid: string, reportId: string
 
   try {
     await deleteDoc(doc(db, 'users', safeUid, 'meetingReports', safeReportId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, docPath);
+  }
+}
+
+const VALID_SONG_LANGUAGES: SongLanguage[] = ['khmer', 'english', 'bilingual'];
+const VALID_SONG_GENRES: SongGenreId[] = [
+  'khmer-romvong',
+  'khmer-ballad',
+  'khmer-folk',
+  'modern-pop',
+  'acoustic-indie',
+  'lofi-chill',
+  'kids-singalong',
+  'cinematic',
+];
+const VALID_SONG_MOODS: SongMoodId[] = [
+  'joyful',
+  'romantic',
+  'nostalgic',
+  'uplifting',
+  'peaceful',
+  'energetic',
+];
+const VALID_SONG_VOCAL_MODES: SongVocalMode[] = ['solo', 'duet', 'instrumental'];
+
+export function subscribeToFirestoreSongs(
+  uid: string,
+  onSongs: (songs: GeneratedSong[]) => void,
+  onError?: (error: unknown) => void,
+): Unsubscribe {
+  const safeUid = sanitizeId(uid, 'user');
+  const colPath = `users/${safeUid}/songs`;
+  const songsQuery = query(
+    collection(db, 'users', safeUid, 'songs'),
+    where('userId', '==', safeUid),
+    limit(60),
+  );
+
+  return onSnapshot(
+    songsQuery,
+    (snapshot) => {
+      const records: GeneratedSong[] = snapshot.docs
+        .map((docSnap) => {
+          const d = docSnap.data();
+          const chords = Array.isArray(d.chords)
+            ? d.chords.filter((c): c is string => typeof c === 'string').slice(0, 16)
+            : ['C', 'G', 'Am', 'F'];
+          const lyricsText = typeof d.lyricsText === 'string' ? d.lyricsText : '';
+          return {
+            id: typeof d.id === 'string' ? d.id : docSnap.id,
+            title: typeof d.title === 'string' ? d.title : 'Original Song',
+            subtitle: typeof d.subtitle === 'string' ? d.subtitle : '',
+            idea: typeof d.idea === 'string' ? d.idea : '',
+            language: VALID_SONG_LANGUAGES.includes(d.language)
+              ? (d.language as SongLanguage)
+              : 'khmer',
+            genre: VALID_SONG_GENRES.includes(d.genre)
+              ? (d.genre as SongGenreId)
+              : 'khmer-ballad',
+            mood: VALID_SONG_MOODS.includes(d.mood)
+              ? (d.mood as SongMoodId)
+              : 'romantic',
+            keySignature: typeof d.keySignature === 'string' ? d.keySignature : 'C major',
+            bpm: clampSongBpm(Number(d.bpm ?? 100), 100),
+            timeSignature: d.timeSignature === '3/4' ? '3/4' : '4/4',
+            chords,
+            melodyMidi: Array.isArray(d.melodyMidi)
+              ? d.melodyMidi.map((n) => Math.round(Number(n))).filter(Number.isFinite).slice(0, 32)
+              : [60, 64, 67, 69, 67, 64, 62, 60],
+            sections: parseLyricsToSections(lyricsText, chords),
+            lyricsText,
+            styleNotes: typeof d.styleNotes === 'string' ? d.styleNotes : '',
+            vocalMode: VALID_SONG_VOCAL_MODES.includes(d.vocalMode)
+              ? (d.vocalMode as SongVocalMode)
+              : 'solo',
+            voiceId: typeof d.voiceId === 'string' ? d.voiceId : 'sophea-news',
+            voiceName: typeof d.voiceName === 'string' ? d.voiceName : 'Sophea',
+            voiceBId: typeof d.voiceBId === 'string' && d.voiceBId ? d.voiceBId : undefined,
+            voiceBName: typeof d.voiceBName === 'string' && d.voiceBName ? d.voiceBName : undefined,
+            vocalMix: Number.isFinite(Number(d.vocalMix)) ? Number(d.vocalMix) : 1.0,
+            durationSeconds: Number.isFinite(Number(d.durationSeconds))
+              ? Number(d.durationSeconds)
+              : 0,
+            wavBase64: '',
+            wavSizeBytes: Number.isFinite(Number(d.wavSizeBytes)) ? Number(d.wavSizeBytes) : 0,
+            model: typeof d.model === 'string' ? d.model : 'gemini-3.8-flash-tts',
+            createdAt: toIsoTimestamp(d.createdAt),
+            updatedAt: toIsoTimestamp(d.updatedAt),
+          };
+        })
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+      onSongs(records);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, colPath);
+      } catch (wrapped) {
+        onError?.(wrapped);
+      }
+    },
+  );
+}
+
+export async function saveFirestoreSong(uid: string, song: GeneratedSong): Promise<void> {
+  const safeUid = sanitizeId(uid, 'user');
+  const safeSongId = sanitizeId(song.id, 'song');
+  const docPath = `users/${safeUid}/songs/${safeSongId}`;
+
+  const safeChords = (song.chords || ['C', 'G', 'Am', 'F'])
+    .map((c) => String(c).trim().slice(0, 12))
+    .filter(Boolean)
+    .slice(0, 16);
+  const safeMelody = (song.melodyMidi || [60, 64, 67, 69])
+    .map((n) => Math.round(Number(n)))
+    .filter((n) => Number.isFinite(n) && n >= 36 && n <= 96)
+    .slice(0, 32);
+
+  const editableFields = {
+    title: (song.title.trim() || 'Original Song').slice(0, 160),
+    subtitle: (song.subtitle || '').slice(0, 180),
+    idea: (song.idea || '').slice(0, 800),
+    language: VALID_SONG_LANGUAGES.includes(song.language) ? song.language : 'khmer',
+    genre: VALID_SONG_GENRES.includes(song.genre) ? song.genre : 'khmer-ballad',
+    mood: VALID_SONG_MOODS.includes(song.mood) ? song.mood : 'romantic',
+    keySignature: (song.keySignature || 'C major').slice(0, 24),
+    bpm: clampSongBpm(song.bpm, 100),
+    timeSignature: song.timeSignature === '3/4' ? '3/4' : '4/4',
+    chords: safeChords.length > 0 ? safeChords : ['C', 'G', 'Am', 'F'],
+    melodyMidi: safeMelody.length > 0 ? safeMelody : [60, 64, 67, 69],
+    lyricsText: (song.lyricsText || '').slice(0, 3500),
+    styleNotes: (song.styleNotes || '').slice(0, 240),
+    vocalMode: VALID_SONG_VOCAL_MODES.includes(song.vocalMode) ? song.vocalMode : 'solo',
+    voiceId: sanitizeId(song.voiceId || 'sophea-news', 'sophea-news').slice(0, 64),
+    voiceName: (song.voiceName || 'Sophea').slice(0, 64),
+    voiceBId: (song.voiceBId || '').slice(0, 64),
+    voiceBName: (song.voiceBName || '').slice(0, 64),
+    vocalMix: Math.min(1.4, Math.max(0.5, Number(song.vocalMix) || 1.0)),
+    durationSeconds: Math.min(300, Math.max(0, Number(song.durationSeconds) || 0)),
+    wavSizeBytes: Math.min(104857600, Math.max(0, Math.round(Number(song.wavSizeBytes) || 0))),
+    model: (song.model || 'gemini-3.8-flash-tts').slice(0, 64),
+    updatedAt: serverTimestamp(),
+  };
+
+  const docRef = doc(db, 'users', safeUid, 'songs', safeSongId);
+  try {
+    const existing = await getDoc(docRef);
+    if (existing.exists()) {
+      await updateDoc(docRef, editableFields);
+    } else {
+      await setDoc(docRef, {
+        id: safeSongId,
+        userId: safeUid,
+        ...editableFields,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
+export async function deleteFirestoreSong(uid: string, songId: string): Promise<void> {
+  const safeUid = sanitizeId(uid, 'user');
+  const safeSongId = sanitizeId(songId, 'song');
+  const docPath = `users/${safeUid}/songs/${safeSongId}`;
+
+  try {
+    await deleteDoc(doc(db, 'users', safeUid, 'songs', safeSongId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, docPath);
   }

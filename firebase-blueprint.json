@@ -565,6 +565,189 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SongRecord": {
+      "title": "SongRecord",
+      "description": "Persisted original Khmer, English, or bilingual song composition metadata, lyrics, chords, and arrangement (excludes large raw binary audio).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique song identifier."
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Original song title."
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 180,
+          "description": "Song style or bilingual subtitle."
+        },
+        "idea": {
+          "type": "string",
+          "maxLength": 800,
+          "description": "Prompt or story concept used to write the song."
+        },
+        "language": {
+          "type": "string",
+          "enum": ["khmer", "english", "bilingual"],
+          "maxLength": 16,
+          "description": "Song lyrics language."
+        },
+        "genre": {
+          "type": "string",
+          "enum": [
+            "khmer-romvong",
+            "khmer-ballad",
+            "khmer-folk",
+            "modern-pop",
+            "acoustic-indie",
+            "lofi-chill",
+            "kids-singalong",
+            "cinematic"
+          ],
+          "maxLength": 24,
+          "description": "Musical arrangement genre."
+        },
+        "mood": {
+          "type": "string",
+          "enum": ["joyful", "romantic", "nostalgic", "uplifting", "peaceful", "energetic"],
+          "maxLength": 20,
+          "description": "Emotional tone of the song."
+        },
+        "keySignature": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Musical key signature."
+        },
+        "bpm": {
+          "type": "number",
+          "description": "Tempo in beats per minute (64 to 152)."
+        },
+        "timeSignature": {
+          "type": "string",
+          "enum": ["4/4", "3/4"],
+          "maxLength": 8,
+          "description": "Musical time signature."
+        },
+        "chords": {
+          "type": "array",
+          "description": "Chord progression symbols (max 16)."
+        },
+        "melodyMidi": {
+          "type": "array",
+          "description": "Lead melody MIDI note numbers (max 32)."
+        },
+        "lyricsText": {
+          "type": "string",
+          "maxLength": 3500,
+          "description": "Formatted song lyrics with section headers."
+        },
+        "styleNotes": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Instrumentation and arrangement notes."
+        },
+        "vocalMode": {
+          "type": "string",
+          "enum": ["solo", "duet", "instrumental"],
+          "maxLength": 20,
+          "description": "Vocal performance mode."
+        },
+        "voiceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Primary vocalist profile ID."
+        },
+        "voiceName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Primary vocalist display name."
+        },
+        "voiceBId": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Optional duet partner voice ID."
+        },
+        "voiceBName": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Optional duet partner display name."
+        },
+        "vocalMix": {
+          "type": "number",
+          "description": "Vocal mix balance multiplier (0.5 to 1.4)."
+        },
+        "durationSeconds": {
+          "type": "number",
+          "description": "Produced song duration in seconds (0 to 300)."
+        },
+        "wavSizeBytes": {
+          "type": "number",
+          "description": "Size of mastered WAV buffer in bytes."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Free-tier model used for vocal/music production."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "title",
+        "subtitle",
+        "idea",
+        "language",
+        "genre",
+        "mood",
+        "keySignature",
+        "bpm",
+        "timeSignature",
+        "chords",
+        "melodyMidi",
+        "lyricsText",
+        "styleNotes",
+        "vocalMode",
+        "voiceId",
+        "voiceName",
+        "voiceBId",
+        "voiceBName",
+        "vocalMix",
+        "durationSeconds",
+        "wavSizeBytes",
+        "model",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -587,6 +770,10 @@
     "/users/{userId}/meetingReports/{reportId}": {
       "schema": { "$ref": "#/entities/MeetingReportRecord" },
       "description": "User's recorded meeting transcripts and structured meeting reports."
+    },
+    "/users/{userId}/songs/{songId}": {
+      "schema": { "$ref": "#/entities/SongRecord" },
+      "description": "User's original Khmer, English, and bilingual song compositions and metadata."
     }
   }
 }

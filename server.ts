@@ -64,6 +64,12 @@ import {
   stripHtmlToCleanText,
   validateBookMagicBytes,
 } from './src/utils/wholeBookParser.ts';
+import {
+  countTranscriptWords,
+  normalizeMeetingReportPayload,
+  validateMeetingReportInput,
+  validateMeetingTranscribeInput,
+} from './src/utils/meetingUtils.ts';
 import type { UploadedBookFileFormat } from './src/types/audiobook.ts';
 import {
   clearUserAudioClips,
@@ -80,6 +86,7 @@ import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
 const execFileAsync = promisify(execFile);
 const TTS_MODEL = 'gemini-3.8-flash-tts';
 const TTS_FALLBACK_MODEL = 'gemini-3.8-flash-lite-tts';
+const TRANSCRIBE_MODEL = 'gemini-3.5-transcribe';
 const BOOK_MODEL = 'gemini-4-hydrogen';
 const BOOK_FALLBACK_MODEL = 'gemini-3.1-flash-lite';
 const VIDEO_MODEL = 'gemini-omni-1.2-flash';
@@ -2365,6 +2372,208 @@ async function startServer() {
     }
   });
 
+  app.post('/api/meeting/transcribe', async (req, res) => {
+    try {
+      const validation = validateMeetingTranscribeInput(req.body ?? {});
+      if (!validation.ok) {
+        return res.status(validation.status).json({ error: validation.error });
+      }
+
+      const ai = getAiClient();
+      const apiMimeType =
+        validation.mimeType === 'audio/mpeg' ? 'audio/mp3' : validation.mimeType;
+
+      const languageInstruction =
+        validation.languageHint === 'khmer'
+          ? 'The audio is primarily in Khmer (ភាសាខ្មែរ). Transcribe accurately using standard Khmer Unicode script.'
+          : validation.languageHint === 'english'
+            ? 'The audio is primarily in English. Transcribe accurately with clean punctuation.'
+            : 'The audio may contain Khmer (ភាសាខ្មែរ), English, or code-switched bilingual Khmer and English. Transcribe each spoken segment accurately in its original language using standard Khmer Unicode and English text.';
+
+      const transcribePrompt = [
+        'Transcribe this meeting audio verbatim and accurately.',
+        languageInstruction,
+        'Label speakers when multiple voices are clearly distinguishable (for example, "Speaker 1:", "Speaker 2:").',
+        'Return only the clean meeting transcript text without extra commentary or markdown fences.',
+      ].join(' ');
+
+      const audioPart = {
+        inlineData: {
+          mimeType: apiMimeType,
+          data: validation.audioBase64,
+        },
+      };
+
+      const response = await enqueueGeminiCall(() =>
+        callGeminiWithRetry(
+          () =>
+            ai.models.generateContent({
+              model: TRANSCRIBE_MODEL,
+              contents: { parts: [audioPart, { text: transcribePrompt }] },
+            }),
+          1,
+        ),
+      );
+
+      const transcript = (response.text || '').trim();
+      if (!transcript) {
+        return res.status(422).json({
+          error:
+            'No speech was detected in this recording. Please ensure your microphone captured clear audio and try again.',
+        });
+      }
+
+      return res.json({
+        transcript,
+        model: TRANSCRIBE_MODEL,
+        wordCount: countTranscriptWords(transcript),
+        languageHint: validation.languageHint,
+      });
+    } catch (err) {
+      const formatted = formatApiError(err);
+      return res.status(formatted.status).json({
+        error: formatted.message,
+        retryAfterSeconds: formatted.retryAfterSeconds,
+      });
+    }
+  });
+
+  app.post('/api/meeting/report', async (req, res) => {
+    try {
+      const validation = validateMeetingReportInput(req.body ?? {});
+      if (!validation.ok) {
+        return res.status(validation.status).json({ error: validation.error });
+      }
+
+      const ai = getAiClient();
+
+      const languageGuidance =
+        validation.language === 'khmer'
+          ? 'Write the entire meeting report (title, executive summary, key points, decisions, action items, and next steps) in natural, professional formal Khmer (ភាសាខ្មែរ).'
+          : validation.language === 'english'
+            ? 'Write the entire meeting report in clear, concise, professional English.'
+            : 'Write the meeting report clearly in bilingual Khmer and English (or preserve Khmer terms alongside clear English executive phrasing so both Khmer and English stakeholders can read it immediately).';
+
+      const templateGuidance =
+        validation.template === 'action-focused'
+          ? 'Prioritize concrete action items, clear owners, deadlines, and priority levels. Keep the executive summary tight (2-3 sentences).'
+          : validation.template === 'detailed'
+            ? 'Produce comprehensive meeting minutes with thorough key discussion points (6-10 bullets), all explicit decisions, detailed action items, and follow-up next steps.'
+            : 'Produce a crisp executive summary report: 1 clear overview paragraph, 4-6 high-signal discussion points, key decisions made, concrete action items, and immediate next steps.';
+
+      const reportPrompt = [
+        'You are a senior executive chief-of-staff who converts raw meeting transcripts into structured, accurate, actionable meeting reports.',
+        'Base every fact, name, decision, and deadline strictly on the provided transcript. Do not fabricate participants, figures, or commitments that were not discussed.',
+        'If an action item has no named owner in the transcript, set owner to "Unassigned". If no deadline is stated, set dueDate to "TBD".',
+        languageGuidance,
+        templateGuidance,
+        validation.title ? `Preferred meeting title: ${validation.title}` : '',
+        '',
+        'MEETING TRANSCRIPT:',
+        validation.transcript,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const reportSchema = {
+        type: Type.OBJECT,
+        properties: {
+          title: { type: Type.STRING },
+          executiveSummary: { type: Type.STRING },
+          participants: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+          },
+          keyPoints: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+          },
+          decisions: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+          },
+          actionItems: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                task: { type: Type.STRING },
+                owner: { type: Type.STRING },
+                dueDate: { type: Type.STRING },
+                priority: { type: Type.STRING },
+              },
+              required: ['task', 'owner', 'dueDate', 'priority'],
+            },
+          },
+          nextSteps: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+          },
+        },
+        required: [
+          'title',
+          'executiveSummary',
+          'participants',
+          'keyPoints',
+          'decisions',
+          'actionItems',
+          'nextSteps',
+        ],
+      };
+
+      const requestReport = async (modelName: string) =>
+        ai.models.generateContent({
+          model: modelName,
+          contents: reportPrompt,
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: reportSchema,
+            thinkingConfig:
+              modelName === BOOK_MODEL ? { thinkingLevel: ThinkingLevel.LOW } : undefined,
+          },
+        });
+
+      let usedModel = BOOK_MODEL;
+      const response = await enqueueGeminiCall(async () => {
+        try {
+          return await callGeminiWithRetry(() => requestReport(BOOK_MODEL), 1);
+        } catch (err) {
+          if (isFallbackEligibleModelError(err)) {
+            usedModel = BOOK_FALLBACK_MODEL;
+            return await callGeminiWithRetry(() => requestReport(BOOK_FALLBACK_MODEL), 1);
+          }
+          throw err;
+        }
+      });
+
+      const rawText = response.text?.trim() || '';
+      if (!rawText) {
+        throw new Error('The AI report converter returned an empty response. Please try again.');
+      }
+
+      const parsed = JSON.parse(rawText) as Record<string, unknown>;
+      const normalizedReport = normalizeMeetingReportPayload(parsed, {
+        title: validation.title,
+        meetingDate: validation.meetingDate,
+        language: validation.language,
+        template: validation.template,
+        durationSeconds: validation.durationSeconds,
+        transcript: validation.transcript,
+      });
+
+      return res.json({
+        report: normalizedReport,
+        model: usedModel,
+      });
+    } catch (err) {
+      const formatted = formatApiError(err);
+      return res.status(formatted.status).json({
+        error: formatted.message,
+        retryAfterSeconds: formatted.retryAfterSeconds,
+      });
+    }
+  });
+
   app.all('/api/*', (_req, res) => {
     res.status(404).json({ error: 'API route not found.' });
   });
@@ -2378,8 +2587,20 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        index: false,
+        setHeaders: (res, filePath) => {
+          if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          }
+        },
+      }),
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

@@ -18,6 +18,9 @@ const VideoAnimatorView = lazy(() =>
 const VoiceCatalogView = lazy(() =>
   import('./components/VoiceCatalogView').then((m) => ({ default: m.VoiceCatalogView })),
 );
+const MeetingReportView = lazy(() =>
+  import('./components/MeetingReportView').then((m) => ({ default: m.MeetingReportView })),
+);
 import { createStarterBookProject } from './data/bookTemplates';
 import {
   SAMPLE_SCRIPTS,
@@ -26,6 +29,7 @@ import {
 } from './data/voices';
 import type { AudioProductionFormat } from './types/audiobook';
 import type { BookProject } from './types/book';
+import type { MeetingReport } from './types/meeting';
 import type {
   AudioFormat,
   AudioQuality,
@@ -51,6 +55,11 @@ import {
   saveClipToStorage,
 } from './utils/clipStorage';
 import {
+  deleteMeetingReportFromStorage,
+  loadSavedMeetingReports,
+  saveMeetingReportToStorage,
+} from './utils/meetingStorage';
+import {
   clearAccountClips,
   deleteAccountClip,
   deleteAccountVideoRecord,
@@ -64,13 +73,16 @@ import {
   clearFirestoreClips,
   deleteFirestoreBookProject,
   deleteFirestoreClip,
+  deleteFirestoreMeetingReport,
   deleteFirestoreVideoRecord,
   saveFirestoreBookProject,
   saveFirestoreClip,
+  saveFirestoreMeetingReport,
   saveFirestoreStudioPreferences,
   saveFirestoreVideoRecord,
   subscribeToFirestoreBookProjects,
   subscribeToFirestoreClips,
+  subscribeToFirestoreMeetingReports,
   upsertFirestoreUserProfile,
 } from './utils/firestoreStore';
 
@@ -111,6 +123,9 @@ export default function App() {
 
   const [clips, setClips] = useState<GeneratedClip[]>([]);
   const [videos, setVideos] = useState<GeneratedVideoItem[]>([]);
+  const [meetingReports, setMeetingReports] = useState<MeetingReport[]>(() =>
+    loadSavedMeetingReports(),
+  );
   const [activeClipId, setActiveClipId] = useState<string | null>(null);
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -166,6 +181,7 @@ export default function App() {
     let active = true;
     let unsubscribeClips: (() => void) | null = null;
     let unsubscribeBooks: (() => void) | null = null;
+    let unsubscribeMeetings: (() => void) | null = null;
     hydratedPrefsRef.current = false;
 
     const loadUserWorkspace = async () => {
@@ -299,6 +315,31 @@ export default function App() {
             // Keep local book projects usable if cloud sync temporarily fails
           },
         );
+
+        // 5. Subscribe to real-time Firestore Meeting Reports
+        unsubscribeMeetings = subscribeToFirestoreMeetingReports(
+          user.uid,
+          (firestoreReports) => {
+            if (!active) return;
+            setMeetingReports((prevLocal) => {
+              const merged = new Map<string, MeetingReport>();
+              for (const rep of firestoreReports) {
+                merged.set(rep.id, rep);
+              }
+              for (const loc of prevLocal) {
+                if (!merged.has(loc.id)) {
+                  merged.set(loc.id, loc);
+                }
+              }
+              return Array.from(merged.values()).sort(
+                (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+              );
+            });
+          },
+          () => {
+            // Keep local meeting reports usable if cloud sync temporarily fails
+          },
+        );
         return;
       }
 
@@ -316,6 +357,9 @@ export default function App() {
       }
       if (unsubscribeBooks) {
         unsubscribeBooks();
+      }
+      if (unsubscribeMeetings) {
+        unsubscribeMeetings();
       }
     };
   }, [user, authLoading, getIdToken]);
@@ -912,6 +956,46 @@ export default function App() {
     setActiveTab('audiobook');
   };
 
+  const handleSaveMeetingReport = async (report: MeetingReport) => {
+    setMeetingReports((prev) => {
+      const next = [report, ...prev.filter((r) => r.id !== report.id)];
+      return next.sort(
+        (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+      );
+    });
+    saveMeetingReportToStorage(report);
+    if (user) {
+      try {
+        if (!hydratedPrefsRef.current) {
+          await upsertFirestoreUserProfile(user, latestPrefsRef.current);
+          hydratedPrefsRef.current = true;
+        }
+        await saveFirestoreMeetingReport(user.uid, report);
+      } catch {
+        // Local copy is already persisted; ignore non-blocking cloud error
+      }
+    }
+  };
+
+  const handleDeleteMeetingReport = async (reportId: string) => {
+    setMeetingReports((prev) => prev.filter((r) => r.id !== reportId));
+    deleteMeetingReportFromStorage(reportId);
+    if (user) {
+      void deleteFirestoreMeetingReport(user.uid, reportId).catch(() => {
+        // Non-blocking cleanup
+      });
+    }
+  };
+
+  const handleSendMeetingSummaryToVoiceStudio = (summaryTitle: string, summaryText: string) => {
+    setMode('single');
+    setTitle(summaryTitle.slice(0, 120));
+    setScriptText(summaryText.slice(0, 5000));
+    setDeliveryStyle('formal');
+    setErrorMessage(null);
+    setActiveTab('studio');
+  };
+
   return (
     <>
       <input
@@ -930,6 +1014,7 @@ export default function App() {
         onStartNewProduction={() => handleStartProduction('audiobook')}
         clipCount={clips.length}
         voiceCount={VOICE_PROFILES.length}
+        meetingCount={meetingReports.length}
         user={user}
         authLoading={authLoading}
         signingIn={signingIn}
@@ -1037,6 +1122,15 @@ export default function App() {
             </div>
           }
         >
+          {activeTab === 'meeting' && (
+            <MeetingReportView
+              savedReports={meetingReports}
+              onSaveReport={handleSaveMeetingReport}
+              onDeleteReport={handleDeleteMeetingReport}
+              onSendSummaryToVoiceStudio={handleSendMeetingSummaryToVoiceStudio}
+            />
+          )}
+
           {activeTab === 'books' && activeBook && (
             <KidsBookStudioView
               projects={bookProjects}

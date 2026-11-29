@@ -440,6 +440,88 @@ test('BookProjectRecord rules enforce ownership, language/template/style enums, 
   );
 });
 
+const MEETING_KEYS = [
+  'id',
+  'userId',
+  'title',
+  'meetingDate',
+  'language',
+  'template',
+  'durationSeconds',
+  'transcript',
+  'executiveSummary',
+  'participants',
+  'keyPoints',
+  'decisions',
+  'actionItems',
+  'nextSteps',
+  'createdAt',
+  'updatedAt',
+];
+
+function evaluateMeetingReportCreate(
+  auth: AuthContext | null,
+  userId: string,
+  reportId: string,
+  data: Record<string, unknown>,
+  parentUserExists: boolean,
+): 'ALLOW' | 'PERMISSION_DENIED' {
+  if (!auth || !auth.emailVerified || auth.uid !== userId) return 'PERMISSION_DENIED';
+  if (!isValidId(userId) || !isValidId(reportId) || !parentUserExists) return 'PERMISSION_DENIED';
+  if (!hasExactKeys(data, MEETING_KEYS)) return 'PERMISSION_DENIED';
+  if (data.id !== reportId || data.userId !== userId) return 'PERMISSION_DENIED';
+  if (typeof data.title !== 'string' || data.title.length < 1 || data.title.length > 160)
+    return 'PERMISSION_DENIED';
+  if (!['bilingual', 'khmer', 'english'].includes(String(data.language))) return 'PERMISSION_DENIED';
+  if (!['executive', 'action-focused', 'detailed'].includes(String(data.template)))
+    return 'PERMISSION_DENIED';
+  if (typeof data.transcript !== 'string' || data.transcript.length < 1 || data.transcript.length > 30000)
+    return 'PERMISSION_DENIED';
+  if (!Array.isArray(data.actionItems) || data.actionItems.length > 30) return 'PERMISSION_DENIED';
+  if (data.createdAt !== SERVER_TIME || data.updatedAt !== SERVER_TIME) return 'PERMISSION_DENIED';
+  return 'ALLOW';
+}
+
+const VALID_MEETING = {
+  id: 'meet-001',
+  userId: 'alice-uid',
+  title: 'Q4 Launch Sync',
+  meetingDate: '2026-11-28',
+  language: 'bilingual',
+  template: 'executive',
+  durationSeconds: 425,
+  transcript: 'Sophea: Welcome to our Q4 launch sync meeting.',
+  executiveSummary: 'Team aligned on November 15th launch date.',
+  participants: ['Sophea', 'Dara'],
+  keyPoints: ['Offline playback passed QA'],
+  decisions: ['Launch on Nov 15'],
+  actionItems: [{ id: 'act-1', task: 'Finish search index', owner: 'Dara', dueDate: 'Nov 13', priority: 'high', completed: false }],
+  nextSteps: ['Go/no-go check Thursday'],
+  createdAt: SERVER_TIME,
+  updatedAt: SERVER_TIME,
+};
+
+test('MeetingReportRecord rules enforce ownership, template/language enums, array bounds, and shadow-field rejection', () => {
+  const alice = { uid: 'alice-uid', emailVerified: true };
+  assert.equal(evaluateMeetingReportCreate(alice, 'alice-uid', 'meet-001', VALID_MEETING, true), 'ALLOW');
+  assert.equal(
+    evaluateMeetingReportCreate({ uid: 'bob-uid', emailVerified: true }, 'alice-uid', 'meet-001', VALID_MEETING, true),
+    'PERMISSION_DENIED',
+  );
+  assert.equal(
+    evaluateMeetingReportCreate(alice, 'alice-uid', 'meet-001', { ...VALID_MEETING, template: 'evil' }, true),
+    'PERMISSION_DENIED',
+  );
+  assert.equal(
+    evaluateMeetingReportCreate(alice, 'alice-uid', 'meet-001', { ...VALID_MEETING, isAdmin: true }, true),
+    'PERMISSION_DENIED',
+  );
+  assert.equal(
+    evaluateMeetingReportCreate(alice, 'alice-uid', 'meet-001', VALID_MEETING, false),
+    'PERMISSION_DENIED',
+  );
+});
+
 test('firestore.rules file contains all required collections and Eight Pillars guards', () => {
   const rulesPath = fs.existsSync('./firestore.rules')
     ? './firestore.rules'
@@ -451,6 +533,8 @@ test('firestore.rules file contains all required collections and Eight Pillars g
   assert.match(rulesText, /match \/clips\/\{clipId\}/);
   assert.match(rulesText, /match \/videos\/\{videoId\}/);
   assert.match(rulesText, /match \/bookProjects\/\{projectId\}/);
+  assert.match(rulesText, /match \/meetingReports\/\{reportId\}/);
+  assert.match(rulesText, /isValidMeetingReport/);
   assert.match(rulesText, /resource == null \|\| existing\(\)\.userId == request\.auth\.uid/);
   assert.match(rulesText, /request\.auth\.token\.email_verified == true/);
   assert.match(rulesText, /request\.time/);

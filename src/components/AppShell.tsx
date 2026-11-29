@@ -1,9 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import {
-  AudioLines,
   BookAudio,
   BookMarked,
   ChevronRight,
+  ClipboardList,
   FolderKanban,
   LogIn,
   LogOut,
@@ -22,6 +22,7 @@ interface AppShellProps {
   onStartNewProduction: () => void;
   clipCount: number;
   voiceCount: number;
+  meetingCount?: number;
   user: User | null;
   authLoading: boolean;
   signingIn: boolean;
@@ -43,6 +44,7 @@ interface NavGroup {
 const PAGE_META: Record<WorkspaceTab, { section: string; title: string }> = {
   audiobook: { section: 'Production', title: 'Audiobook & Podcast' },
   studio: { section: 'Production', title: 'Voice Studio' },
+  meeting: { section: 'Production', title: 'Meeting Report' },
   library: { section: 'Assets', title: 'Audio Library' },
   voices: { section: 'Assets', title: 'Voice Catalog' },
   formats: { section: 'Reference', title: 'Format Guide' },
@@ -56,6 +58,7 @@ export function AppShell({
   onStartNewProduction,
   clipCount,
   voiceCount,
+  meetingCount = 0,
   user,
   authLoading,
   signingIn,
@@ -82,6 +85,12 @@ export function AppShell({
       items: [
         { id: 'audiobook', label: 'Audiobook & Podcast', icon: BookAudio },
         { id: 'studio', label: 'Voice Studio', icon: Mic },
+        {
+          id: 'meeting',
+          label: 'Meeting Report',
+          icon: ClipboardList,
+          count: meetingCount > 0 ? meetingCount : undefined,
+        },
       ],
     },
     {
@@ -111,12 +120,11 @@ export function AppShell({
           onClick={() => handleNavigate('audiobook')}
           className="flex items-center gap-2.5 text-left rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
         >
-          <span
-            aria-hidden="true"
-            className="w-7 h-7 rounded-lg bg-blue-700 text-white flex items-center justify-center shrink-0"
-          >
-            <AudioLines className="w-4 h-4" />
-          </span>
+          <img
+            src="/logo-mark.png"
+            alt="Samleng Studio logo"
+            className="w-8 h-8 rounded-lg object-cover shrink-0 border border-slate-200/80 shadow-xs"
+          />
           <span className="text-[15px] font-bold tracking-tight text-slate-900 whitespace-nowrap">
             Samleng Studio
           </span>
@@ -245,7 +253,7 @@ export function AppShell({
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
       {/* Desktop Fixed Sidebar */}
-      <aside className="hidden lg:block w-60 shrink-0 border-r border-slate-200 bg-white sticky top-0 h-screen">
+      <aside className="hidden lg:block print:hidden w-60 shrink-0 border-r border-slate-200 bg-white sticky top-0 h-screen">
         {renderSidebarContent(false)}
       </aside>
 
@@ -271,7 +279,7 @@ export function AppShell({
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top Contextual Header */}
-        <header className="sticky top-0 z-20 h-14 bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4">
+        <header className="print:hidden sticky top-0 z-20 h-14 bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -286,9 +294,15 @@ export function AppShell({
               <button
                 type="button"
                 onClick={() => onSelectTab('audiobook')}
-                className="text-slate-500 hover:text-slate-900 font-medium whitespace-nowrap shrink-0 transition-colors"
+                className="inline-flex items-center gap-2 text-slate-500 hover:text-slate-900 font-medium whitespace-nowrap shrink-0 transition-colors"
               >
-                Samleng Studio
+                <img
+                  src="/logo-mark.png"
+                  alt=""
+                  aria-hidden="true"
+                  className="lg:hidden w-6 h-6 rounded-md object-cover shrink-0 border border-slate-200/80"
+                />
+                <span>Samleng Studio</span>
               </button>
               <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
               <span className="hidden sm:inline text-slate-500 whitespace-nowrap shrink-0">
@@ -302,7 +316,7 @@ export function AppShell({
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            {activeTab !== 'audiobook' && activeTab !== 'studio' && (
+            {activeTab !== 'audiobook' && activeTab !== 'studio' && activeTab !== 'meeting' && (
               <button
                 type="button"
                 onClick={onStartNewProduction}

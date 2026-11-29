@@ -34,8 +34,15 @@ import type {
   BookTrimSize,
 } from '../types/book';
 import type { GeneratedVideoItem, VideoAspectRatio, VideoDuration, VideoResolution } from '../types/video';
+import type {
+  MeetingActionItem,
+  MeetingLanguage,
+  MeetingReport,
+  MeetingReportTemplate,
+} from '../types/meeting';
 import { clampAudioSettings } from './audioUtils';
 import { prepareProjectForFirestoreSync } from './bookUtils';
+import { normalizeMeetingReportPayload } from './meetingUtils';
 import { OperationType, handleFirestoreError } from './firestoreErrors';
 
 // Verbatim limits & enums synchronized with firebase-blueprint.json & firestore.rules
@@ -515,6 +522,140 @@ export async function deleteFirestoreBookProject(uid: string, projectId: string)
 
   try {
     await deleteDoc(doc(db, 'users', safeUid, 'bookProjects', safeProjectId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, docPath);
+  }
+}
+
+const VALID_MEETING_LANGUAGES: MeetingLanguage[] = ['bilingual', 'khmer', 'english'];
+const VALID_MEETING_TEMPLATES: MeetingReportTemplate[] = ['executive', 'action-focused', 'detailed'];
+
+export function subscribeToFirestoreMeetingReports(
+  uid: string,
+  onReports: (reports: MeetingReport[]) => void,
+  onError?: (error: unknown) => void,
+): Unsubscribe {
+  const safeUid = sanitizeId(uid, 'user');
+  const colPath = `users/${safeUid}/meetingReports`;
+  const reportsQuery = query(
+    collection(db, 'users', safeUid, 'meetingReports'),
+    where('userId', '==', safeUid),
+    limit(50),
+  );
+
+  return onSnapshot(
+    reportsQuery,
+    (snapshot) => {
+      const records: MeetingReport[] = snapshot.docs
+        .map((docSnap) => {
+          const d = docSnap.data();
+          const normalized = normalizeMeetingReportPayload(d, {
+            title: typeof d.title === 'string' ? d.title : 'Meeting Report',
+            meetingDate:
+              typeof d.meetingDate === 'string' && d.meetingDate
+                ? d.meetingDate
+                : new Date().toISOString().slice(0, 10),
+            language: VALID_MEETING_LANGUAGES.includes(d.language)
+              ? (d.language as MeetingLanguage)
+              : 'bilingual',
+            template: VALID_MEETING_TEMPLATES.includes(d.template)
+              ? (d.template as MeetingReportTemplate)
+              : 'executive',
+            durationSeconds: Number.isFinite(Number(d.durationSeconds))
+              ? Number(d.durationSeconds)
+              : 0,
+            transcript: typeof d.transcript === 'string' ? d.transcript : '',
+          });
+          return {
+            id: typeof d.id === 'string' ? d.id : docSnap.id,
+            ...normalized,
+            actionItems: normalized.actionItems as MeetingActionItem[],
+            createdAt: toIsoTimestamp(d.createdAt),
+            updatedAt: toIsoTimestamp(d.updatedAt),
+          };
+        })
+        .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+
+      onReports(records);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, colPath);
+      } catch (wrapped) {
+        onError?.(wrapped);
+      }
+    },
+  );
+}
+
+export async function saveFirestoreMeetingReport(
+  uid: string,
+  report: MeetingReport,
+): Promise<void> {
+  const safeUid = sanitizeId(uid, 'user');
+  const safeReportId = sanitizeId(report.id, 'meeting');
+  const docPath = `users/${safeUid}/meetingReports/${safeReportId}`;
+  const normalized = normalizeMeetingReportPayload(
+    {
+      title: report.title,
+      executiveSummary: report.executiveSummary,
+      participants: report.participants,
+      keyPoints: report.keyPoints,
+      decisions: report.decisions,
+      actionItems: report.actionItems,
+      nextSteps: report.nextSteps,
+    },
+    {
+      title: report.title,
+      meetingDate: report.meetingDate || new Date().toISOString().slice(0, 10),
+      language: VALID_MEETING_LANGUAGES.includes(report.language) ? report.language : 'bilingual',
+      template: VALID_MEETING_TEMPLATES.includes(report.template) ? report.template : 'executive',
+      durationSeconds: report.durationSeconds,
+      transcript: report.transcript.trim() || ' ',
+    },
+  );
+
+  const docRef = doc(db, 'users', safeUid, 'meetingReports', safeReportId);
+  const editableFields = {
+    title: normalized.title,
+    meetingDate: normalized.meetingDate,
+    language: normalized.language,
+    template: normalized.template,
+    durationSeconds: normalized.durationSeconds,
+    transcript: normalized.transcript || ' ',
+    executiveSummary: normalized.executiveSummary || ' ',
+    participants: normalized.participants,
+    keyPoints: normalized.keyPoints,
+    decisions: normalized.decisions,
+    actionItems: normalized.actionItems,
+    nextSteps: normalized.nextSteps,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const existing = await getDoc(docRef);
+    if (existing.exists()) {
+      await updateDoc(docRef, editableFields);
+    } else {
+      await setDoc(docRef, {
+        id: safeReportId,
+        userId: safeUid,
+        ...editableFields,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
+export async function deleteFirestoreMeetingReport(uid: string, reportId: string): Promise<void> {
+  const safeUid = sanitizeId(uid, 'user');
+  const safeReportId = sanitizeId(reportId, 'meeting');
+  const docPath = `users/${safeUid}/meetingReports/${safeReportId}`;
+
+  try {
+    await deleteDoc(doc(db, 'users', safeUid, 'meetingReports', safeReportId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, docPath);
   }

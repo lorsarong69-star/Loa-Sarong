@@ -376,6 +376,91 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    // Entity Blueprint: MeetingReportRecord (/users/{userId}/meetingReports/{reportId})
+    function isValidMeetingReport(data, userId, reportId) {
+      return data.keys().hasAll([
+          'id',
+          'userId',
+          'title',
+          'meetingDate',
+          'language',
+          'template',
+          'durationSeconds',
+          'transcript',
+          'executiveSummary',
+          'participants',
+          'keyPoints',
+          'decisions',
+          'actionItems',
+          'nextSteps',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'userId',
+          'title',
+          'meetingDate',
+          'language',
+          'template',
+          'durationSeconds',
+          'transcript',
+          'executiveSummary',
+          'participants',
+          'keyPoints',
+          'decisions',
+          'actionItems',
+          'nextSteps',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == reportId
+        && isValidId(data.userId)
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 160
+        && data.meetingDate is string
+        && data.meetingDate.size() >= 1
+        && data.meetingDate.size() <= 32
+        && data.language is string
+        && data.language.size() >= 5
+        && data.language.size() <= 16
+        && data.language in ['bilingual', 'khmer', 'english']
+        && data.template is string
+        && data.template.size() >= 8
+        && data.template.size() <= 20
+        && data.template in ['executive', 'action-focused', 'detailed']
+        && data.durationSeconds is number
+        && data.durationSeconds >= 0
+        && data.durationSeconds <= 28800
+        && data.transcript is string
+        && data.transcript.size() >= 1
+        && data.transcript.size() <= 30000
+        && data.executiveSummary is string
+        && data.executiveSummary.size() >= 1
+        && data.executiveSummary.size() <= 2500
+        && data.participants is list
+        && data.participants.size() <= 20
+        && (data.participants.size() == 0 || data.participants[0] is string)
+        && data.keyPoints is list
+        && data.keyPoints.size() <= 20
+        && (data.keyPoints.size() == 0 || data.keyPoints[0] is string)
+        && data.decisions is list
+        && data.decisions.size() <= 20
+        && (data.decisions.size() == 0 || data.decisions[0] is string)
+        && data.actionItems is list
+        && data.actionItems.size() <= 30
+        && (data.actionItems.size() == 0 || data.actionItems[0] is map)
+        && data.nextSteps is list
+        && data.nextSteps.size() <= 20
+        && (data.nextSteps.size() == 0 || data.nextSteps[0] is string)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // Collection: /users/{userId} (PII Isolated, strictly owner-only, no list)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
@@ -542,6 +627,62 @@ service cloud.firestore {
         allow delete: if isVerifiedUser()
           && isValidId(userId)
           && isValidId(projectId)
+          && isOwner(userId)
+          && existing().userId == request.auth.uid;
+      }
+
+      // Subcollection: /users/{userId}/meetingReports/{reportId}
+      match /meetingReports/{reportId} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(reportId)
+          && isOwner(userId)
+          && (resource == null || existing().userId == request.auth.uid);
+
+        allow list: if isSignedIn()
+          && isOwner(userId)
+          && resource.data.userId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(reportId)
+          && isOwner(userId)
+          && isValidMeetingReport(incoming(), userId, reportId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(reportId)
+          && isOwner(userId)
+          && isValidMeetingReport(incoming(), userId, reportId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title',
+              'meetingDate',
+              'language',
+              'template',
+              'durationSeconds',
+              'transcript',
+              'executiveSummary',
+              'participants',
+              'keyPoints',
+              'decisions',
+              'actionItems',
+              'nextSteps',
+              'updatedAt'
+            ])
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(reportId)
           && isOwner(userId)
           && existing().userId == request.auth.uid;
       }

@@ -1,6 +1,6 @@
 {
   "name": "Samleng Studio",
   "description": "Text-to-speech studio for converting written content into high-quality downloadable audio in MP3, WAV, OGG, FLAC, and M4A with extensive Khmer voice options.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

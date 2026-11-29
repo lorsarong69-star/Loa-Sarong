@@ -3,7 +3,7 @@ import type {
   UploadedWholeBook,
   WholeBookChapterItem,
 } from '../types/audiobook';
-import { analyzeScript } from './audioUtils';
+import { analyzeScript } from './audioUtils.ts';
 
 export const MAX_WHOLE_BOOK_FILE_BYTES = 15 * 1024 * 1024; // 15 MB raw upload cap
 export const MAX_WHOLE_BOOK_TEXT_CHARS = 500_000; // 500k chars (~90k-100k words)

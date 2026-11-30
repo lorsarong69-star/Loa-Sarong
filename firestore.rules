@@ -20,6 +20,12 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isOwnerAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'lorsarong69@gmail.com';
+    }
+
     function isValidId(id) {
       return id is string
         && id.size() >= 1
@@ -96,6 +102,7 @@ service cloud.firestore {
         && data.displayName.size() <= 120
         && data.photoUrl is string
         && data.photoUrl.size() <= 500
+        && (data.photoUrl.size() == 0 || data.photoUrl.matches('^https://.*'))
         && data.defaultVoiceId is string
         && data.defaultVoiceId.size() >= 1
         && data.defaultVoiceId.size() <= 64
@@ -461,6 +468,398 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    // Entity Blueprint: SongRecord (/users/{userId}/songs/{songId})
+    function isValidSongRecord(data, userId, songId) {
+      return data.keys().hasAll([
+          'id',
+          'userId',
+          'title',
+          'subtitle',
+          'idea',
+          'language',
+          'genre',
+          'mood',
+          'keySignature',
+          'bpm',
+          'timeSignature',
+          'chords',
+          'melodyMidi',
+          'lyricsText',
+          'styleNotes',
+          'vocalMode',
+          'voiceId',
+          'voiceName',
+          'voiceBId',
+          'voiceBName',
+          'vocalMix',
+          'durationSeconds',
+          'wavSizeBytes',
+          'model',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'userId',
+          'title',
+          'subtitle',
+          'idea',
+          'language',
+          'genre',
+          'mood',
+          'keySignature',
+          'bpm',
+          'timeSignature',
+          'chords',
+          'melodyMidi',
+          'lyricsText',
+          'styleNotes',
+          'vocalMode',
+          'voiceId',
+          'voiceName',
+          'voiceBId',
+          'voiceBName',
+          'vocalMix',
+          'durationSeconds',
+          'wavSizeBytes',
+          'model',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == songId
+        && isValidId(data.userId)
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 160
+        && data.subtitle is string
+        && data.subtitle.size() <= 180
+        && data.idea is string
+        && data.idea.size() <= 800
+        && data.language is string
+        && data.language.size() >= 5
+        && data.language.size() <= 16
+        && data.language in ['khmer', 'english', 'bilingual']
+        && data.genre is string
+        && data.genre.size() >= 6
+        && data.genre.size() <= 24
+        && data.genre in [
+          'khmer-romvong',
+          'khmer-ballad',
+          'khmer-folk',
+          'modern-pop',
+          'acoustic-indie',
+          'lofi-chill',
+          'kids-singalong',
+          'cinematic'
+        ]
+        && data.mood is string
+        && data.mood.size() >= 6
+        && data.mood.size() <= 20
+        && data.mood in ['joyful', 'romantic', 'nostalgic', 'uplifting', 'peaceful', 'energetic']
+        && data.keySignature is string
+        && data.keySignature.size() >= 1
+        && data.keySignature.size() <= 24
+        && data.bpm is number
+        && data.bpm >= 64
+        && data.bpm <= 152
+        && data.timeSignature is string
+        && data.timeSignature.size() >= 3
+        && data.timeSignature.size() <= 8
+        && data.timeSignature in ['4/4', '3/4']
+        && data.chords is list
+        && data.chords.size() >= 1
+        && data.chords.size() <= 16
+        && data.chords[0] is string
+        && data.melodyMidi is list
+        && data.melodyMidi.size() >= 1
+        && data.melodyMidi.size() <= 32
+        && data.melodyMidi[0] is number
+        && data.lyricsText is string
+        && data.lyricsText.size() <= 3500
+        && data.styleNotes is string
+        && data.styleNotes.size() <= 240
+        && data.vocalMode is string
+        && data.vocalMode.size() >= 4
+        && data.vocalMode.size() <= 20
+        && data.vocalMode in ['solo', 'duet', 'instrumental']
+        && data.voiceId is string
+        && data.voiceId.size() >= 1
+        && data.voiceId.size() <= 64
+        && data.voiceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.voiceName is string
+        && data.voiceName.size() >= 1
+        && data.voiceName.size() <= 64
+        && data.voiceBId is string
+        && data.voiceBId.size() <= 64
+        && data.voiceBName is string
+        && data.voiceBName.size() <= 64
+        && data.vocalMix is number
+        && data.vocalMix >= 0.5
+        && data.vocalMix <= 1.4
+        && data.durationSeconds is number
+        && data.durationSeconds >= 0
+        && data.durationSeconds <= 300
+        && data.wavSizeBytes is number
+        && data.wavSizeBytes >= 0
+        && data.wavSizeBytes <= 104857600
+        && data.model is string
+        && data.model.size() >= 1
+        && data.model.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Entity Blueprint: StudioBillingConfig (/studioConfig/{configId})
+    function isValidStudioBillingConfig(data) {
+      return data.keys().hasAll([
+          'merchantName',
+          'bankName',
+          'accountNumber',
+          'khrAccountNumber',
+          'accountHolder',
+          'khqrImageUrl',
+          'abaPayLink',
+          'khrRate',
+          'khqrNote',
+          'supportContact',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'merchantName',
+          'bankName',
+          'accountNumber',
+          'khrAccountNumber',
+          'accountHolder',
+          'khqrImageUrl',
+          'abaPayLink',
+          'khrRate',
+          'khqrNote',
+          'supportContact',
+          'updatedAt'
+        ])
+        && data.merchantName is string
+        && data.merchantName.size() >= 1
+        && data.merchantName.size() <= 100
+        && data.bankName is string
+        && data.bankName.size() >= 1
+        && data.bankName.size() <= 80
+        && data.accountNumber is string
+        && data.accountNumber.size() >= 1
+        && data.accountNumber.size() <= 80
+        && data.khrAccountNumber is string
+        && data.khrAccountNumber.size() <= 80
+        && data.accountHolder is string
+        && data.accountHolder.size() >= 1
+        && data.accountHolder.size() <= 100
+        && data.khqrImageUrl is string
+        && data.khqrImageUrl.size() <= 220000
+        && (
+          data.khqrImageUrl.size() == 0
+          || data.khqrImageUrl.matches('^data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$')
+          || (
+            data.khqrImageUrl.size() <= 200
+            && data.khqrImageUrl.matches('^/assets/[a-zA-Z0-9_\\-/]+\\.(png|jpg|jpeg|webp)$')
+          )
+        )
+        && data.abaPayLink is string
+        && data.abaPayLink.size() <= 300
+        && (
+          data.abaPayLink.size() == 0
+          || data.abaPayLink.matches('^https://.*')
+        )
+        && data.khrRate is number
+        && data.khrRate >= 3500
+        && data.khrRate <= 5000
+        && data.khqrNote is string
+        && data.khqrNote.size() <= 400
+        && data.supportContact is string
+        && data.supportContact.size() <= 140
+        && data.updatedAt is timestamp;
+    }
+
+    // Entity Blueprint: UserBillingAccount (/users/{userId}/billing/{docId})
+    function isValidUserBillingAccount(data, userId, docId) {
+      return docId == 'account'
+        && data.keys().hasAll([
+          'userId',
+          'planId',
+          'billingCycle',
+          'creditsBalance',
+          'monthlyAllowance',
+          'status',
+          'totalSpentUsd',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'planId',
+          'billingCycle',
+          'creditsBalance',
+          'monthlyAllowance',
+          'status',
+          'totalSpentUsd',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.userId)
+        && data.userId == userId
+        && data.planId is string
+        && data.planId.size() >= 3
+        && data.planId.size() <= 16
+        && data.planId in ['free', 'pro', 'business']
+        && data.billingCycle is string
+        && data.billingCycle.size() >= 6
+        && data.billingCycle.size() <= 16
+        && data.billingCycle in ['monthly', 'yearly']
+        && data.creditsBalance is number
+        && data.creditsBalance >= 0
+        && data.creditsBalance <= 100000
+        && data.monthlyAllowance is number
+        && data.monthlyAllowance >= 0
+        && data.monthlyAllowance <= 10000
+        && data.status is string
+        && data.status.size() >= 6
+        && data.status.size() <= 16
+        && data.status in ['active', 'past_due', 'canceled']
+        && data.totalSpentUsd is number
+        && data.totalSpentUsd >= 0
+        && data.totalSpentUsd <= 1000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isMatchingBillingCatalog(data) {
+      return (
+        data.itemId == 'pro-monthly'
+          && data.itemName == 'Creator Pro (Monthly)'
+          && data.amountUsd == 9
+          && data.creditsGranted == 250
+          && data.targetPlanId == 'pro'
+      ) || (
+        data.itemId == 'pro-yearly'
+          && data.itemName == 'Creator Pro (Annual)'
+          && data.amountUsd == 89
+          && data.creditsGranted == 250
+          && data.targetPlanId == 'pro'
+      ) || (
+        data.itemId == 'business-monthly'
+          && data.itemName == 'Studio Business (Monthly)'
+          && data.amountUsd == 29
+          && data.creditsGranted == 1000
+          && data.targetPlanId == 'business'
+      ) || (
+        data.itemId == 'business-yearly'
+          && data.itemName == 'Studio Business (Annual)'
+          && data.amountUsd == 289
+          && data.creditsGranted == 1000
+          && data.targetPlanId == 'business'
+      ) || (
+        data.itemId == 'credits-50'
+          && data.itemName == '50 Studio Credits'
+          && data.amountUsd == 3
+          && data.creditsGranted == 50
+          && data.targetPlanId == 'free'
+      ) || (
+        data.itemId == 'credits-200'
+          && data.itemName == '200 Studio Credits'
+          && data.amountUsd == 10
+          && data.creditsGranted == 200
+          && data.targetPlanId == 'free'
+      ) || (
+        data.itemId == 'credits-600'
+          && data.itemName == '600 Studio Credits'
+          && data.amountUsd == 25
+          && data.creditsGranted == 600
+          && data.targetPlanId == 'free'
+      );
+    }
+
+    // Entity Blueprint: PaymentRequestRecord (/paymentRequests/{requestId})
+    function isValidPaymentRequest(data, requestId) {
+      return data.keys().hasAll([
+          'id',
+          'userId',
+          'userEmail',
+          'userName',
+          'itemId',
+          'itemName',
+          'amountUsd',
+          'creditsGranted',
+          'targetPlanId',
+          'paymentMethod',
+          'transactionRef',
+          'payerName',
+          'note',
+          'status',
+          'reviewedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'userId',
+          'userEmail',
+          'userName',
+          'itemId',
+          'itemName',
+          'amountUsd',
+          'creditsGranted',
+          'targetPlanId',
+          'paymentMethod',
+          'transactionRef',
+          'payerName',
+          'note',
+          'status',
+          'reviewedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == requestId
+        && isValidId(data.userId)
+        && data.userEmail is string
+        && data.userEmail.size() >= 3
+        && data.userEmail.size() <= 254
+        && data.userName is string
+        && data.userName.size() <= 120
+        && data.itemId is string
+        && data.itemId.size() >= 8
+        && data.itemId.size() <= 24
+        && data.itemName is string
+        && data.itemName.size() >= 1
+        && data.itemName.size() <= 80
+        && data.amountUsd is number
+        && data.creditsGranted is number
+        && data.targetPlanId is string
+        && data.targetPlanId.size() >= 3
+        && data.targetPlanId.size() <= 16
+        && isMatchingBillingCatalog(data)
+        && data.paymentMethod is string
+        && data.paymentMethod.size() >= 4
+        && data.paymentMethod.size() <= 16
+        && data.paymentMethod in ['stripe', 'khqr-aba', 'wing', 'acleda']
+        && data.transactionRef is string
+        && data.transactionRef.size() >= 4
+        && data.transactionRef.size() <= 80
+        && data.payerName is string
+        && data.payerName.size() >= 2
+        && data.payerName.size() <= 100
+        && data.note is string
+        && data.note.size() <= 300
+        && data.status is string
+        && data.status.size() >= 7
+        && data.status.size() <= 16
+        && data.status in ['pending', 'approved', 'declined']
+        && data.reviewedBy is string
+        && data.reviewedBy.size() <= 254
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // Collection: /users/{userId} (PII Isolated, strictly owner-only, no list)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
@@ -686,6 +1085,206 @@ service cloud.firestore {
           && isOwner(userId)
           && existing().userId == request.auth.uid;
       }
+
+      // Subcollection: /users/{userId}/songs/{songId}
+      match /songs/{songId} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(songId)
+          && isOwner(userId)
+          && (resource == null || existing().userId == request.auth.uid);
+
+        allow list: if isSignedIn()
+          && isOwner(userId)
+          && resource.data.userId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(songId)
+          && isOwner(userId)
+          && isValidSongRecord(incoming(), userId, songId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(songId)
+          && isOwner(userId)
+          && isValidSongRecord(incoming(), userId, songId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title',
+              'subtitle',
+              'idea',
+              'language',
+              'genre',
+              'mood',
+              'keySignature',
+              'bpm',
+              'timeSignature',
+              'chords',
+              'melodyMidi',
+              'lyricsText',
+              'styleNotes',
+              'vocalMode',
+              'voiceId',
+              'voiceName',
+              'voiceBId',
+              'voiceBName',
+              'vocalMix',
+              'durationSeconds',
+              'wavSizeBytes',
+              'model',
+              'updatedAt'
+            ])
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(songId)
+          && isOwner(userId)
+          && existing().userId == request.auth.uid;
+      }
+
+      // Subcollection: /users/{userId}/billing/{docId} (Zero-Trust Plan & Credits Ledger)
+      match /billing/{docId} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && docId == 'account'
+          && (isOwner(userId) || isOwnerAdmin())
+          && (resource == null || existing().userId == userId);
+
+        allow list: if false;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidUserBillingAccount(incoming(), userId, docId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            (
+              isOwner(userId)
+              && incoming().planId == 'free'
+              && incoming().billingCycle == 'monthly'
+              && incoming().creditsBalance == 15
+              && incoming().monthlyAllowance == 15
+              && incoming().status == 'active'
+              && incoming().totalSpentUsd == 0
+            )
+            || isOwnerAdmin()
+          );
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidUserBillingAccount(incoming(), userId, docId)
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Regular user can only decrement credits when generating content
+            (
+              isOwner(userId)
+              && incoming().creditsBalance < existing().creditsBalance
+              && incoming().creditsBalance >= 0
+              && incoming().diff(existing()).affectedKeys().hasOnly(['creditsBalance', 'updatedAt'])
+            )
+            // Verified Owner Admin can upgrade plans, grant credits, and record revenue
+            || (
+              isOwnerAdmin()
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'planId',
+                'billingCycle',
+                'creditsBalance',
+                'monthlyAllowance',
+                'status',
+                'totalSpentUsd',
+                'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if false;
+      }
+    }
+
+    // Collection: /studioConfig/{configId} (Owner-Managed KHQR / Bank Payout Details)
+    match /studioConfig/{configId} {
+      allow get: if isSignedIn() && configId == 'billing';
+      allow list: if false;
+
+      allow create: if isOwnerAdmin()
+        && configId == 'billing'
+        && isValidStudioBillingConfig(incoming())
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwnerAdmin()
+        && configId == 'billing'
+        && isValidStudioBillingConfig(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'merchantName',
+          'bankName',
+          'accountNumber',
+          'khrAccountNumber',
+          'accountHolder',
+          'khqrImageUrl',
+          'abaPayLink',
+          'khrRate',
+          'khqrNote',
+          'supportContact',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // Collection: /paymentRequests/{requestId} (Immutable Payment Order Ledger)
+    match /paymentRequests/{requestId} {
+      allow get: if isSignedIn()
+        && isValidId(requestId)
+        && (
+          resource == null
+          || existing().userId == request.auth.uid
+          || isOwnerAdmin()
+        );
+
+      allow list: if isSignedIn()
+        && (resource.data.userId == request.auth.uid || isOwnerAdmin());
+
+      allow create: if isVerifiedUser()
+        && isValidId(requestId)
+        && isValidPaymentRequest(incoming(), requestId)
+        && incoming().userId == request.auth.uid
+        && request.auth.token.email is string
+        && incoming().userEmail.lower() == request.auth.token.email.lower()
+        && incoming().status == 'pending'
+        && incoming().reviewedBy == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwnerAdmin()
+        && isValidId(requestId)
+        && isValidPaymentRequest(incoming(), requestId)
+        && existing().status == 'pending'
+        && incoming().status in ['approved', 'declined']
+        && incoming().reviewedBy.lower() == request.auth.token.email.lower()
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'reviewedBy',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
     }
   }
 }

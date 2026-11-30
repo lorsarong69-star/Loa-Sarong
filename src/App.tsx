@@ -1,8 +1,13 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { AppShell } from './components/AppShell';
 import { AuthGate } from './components/AuthGate';
-import { AudiobookPodcastView } from './components/AudiobookPodcastView';
-import { StudioWorkspace } from './components/StudioWorkspace';
+
+const AudiobookPodcastView = lazy(() =>
+  import('./components/AudiobookPodcastView').then((m) => ({ default: m.AudiobookPodcastView })),
+);
+const StudioWorkspace = lazy(() =>
+  import('./components/StudioWorkspace').then((m) => ({ default: m.StudioWorkspace })),
+);
 
 const KidsBookStudioView = lazy(() =>
   import('./components/KidsBookStudioView').then((m) => ({ default: m.KidsBookStudioView })),
@@ -22,6 +27,12 @@ const VoiceCatalogView = lazy(() =>
 const MeetingReportView = lazy(() =>
   import('./components/MeetingReportView').then((m) => ({ default: m.MeetingReportView })),
 );
+const SongStudioView = lazy(() =>
+  import('./components/SongStudioView').then((m) => ({ default: m.SongStudioView })),
+);
+const BillingView = lazy(() =>
+  import('./components/BillingView').then((m) => ({ default: m.BillingView })),
+);
 import { createStarterBookProject } from './data/bookTemplates';
 import {
   SAMPLE_SCRIPTS,
@@ -29,8 +40,16 @@ import {
   getVoiceById,
 } from './data/voices';
 import type { AudioProductionFormat } from './types/audiobook';
+import type {
+  CheckoutItemId,
+  PaymentMethodId,
+  PaymentRequestRecord,
+  StudioBillingConfig,
+  UserBillingAccount,
+} from './types/billing';
 import type { BookProject } from './types/book';
 import type { MeetingReport } from './types/meeting';
+import type { GeneratedSong } from './types/song';
 import type {
   AudioFormat,
   AudioQuality,
@@ -61,6 +80,11 @@ import {
   saveMeetingReportToStorage,
 } from './utils/meetingStorage';
 import {
+  deleteSongFromStorage,
+  loadSavedSongs,
+  saveSongToStorage,
+} from './utils/songStorage';
+import {
   clearAccountClips,
   deleteAccountClip,
   deleteAccountVideoRecord,
@@ -71,19 +95,38 @@ import {
 } from './utils/cloudApi';
 import { formatFriendlySyncError } from './utils/firestoreErrors';
 import {
+  CREDIT_COSTS,
+  DEFAULT_STUDIO_BILLING_CONFIG,
+  createDefaultBillingAccount,
+  getPlanSpecById,
+  isOwnerAdminEmail,
+} from './utils/billingUtils';
+import {
   clearFirestoreClips,
+  consumeUserBillingCredits,
+  createPaymentRequest,
   deleteFirestoreBookProject,
   deleteFirestoreClip,
   deleteFirestoreMeetingReport,
+  deleteFirestoreSong,
   deleteFirestoreVideoRecord,
+  ensureUserBillingAccount,
+  reviewPaymentRequest,
   saveFirestoreBookProject,
   saveFirestoreClip,
   saveFirestoreMeetingReport,
+  saveFirestoreSong,
   saveFirestoreStudioPreferences,
   saveFirestoreVideoRecord,
+  saveStudioBillingConfig,
+  subscribeToAllPaymentRequests,
   subscribeToFirestoreBookProjects,
   subscribeToFirestoreClips,
   subscribeToFirestoreMeetingReports,
+  subscribeToFirestoreSongs,
+  subscribeToStudioBillingConfig,
+  subscribeToUserBillingAccount,
+  subscribeToUserPaymentRequests,
   upsertFirestoreUserProfile,
 } from './utils/firestoreStore';
 
@@ -99,7 +142,6 @@ export default function App() {
     clearAuthError,
     signInWithGoogle,
     signInWithEmail,
-    signUpWithEmail,
     sendPasswordReset,
     resendVerificationEmail,
     refreshUserSession,
@@ -129,15 +171,35 @@ export default function App() {
   const [selectedQuality, setSelectedQuality] = useState<AudioQuality>('studio');
 
   const [clips, setClips] = useState<GeneratedClip[]>([]);
+  const [songs, setSongs] = useState<GeneratedSong[]>([]);
   const [videos, setVideos] = useState<GeneratedVideoItem[]>([]);
   const [meetingReports, setMeetingReports] = useState<MeetingReport[]>(() =>
     loadSavedMeetingReports(),
   );
+  const [billingAccount, setBillingAccount] = useState<UserBillingAccount>(() =>
+    createDefaultBillingAccount('guest'),
+  );
+  const [studioBillingConfig, setStudioBillingConfig] = useState<StudioBillingConfig>(
+    DEFAULT_STUDIO_BILLING_CONFIG,
+  );
+  const [userPaymentRequests, setUserPaymentRequests] = useState<PaymentRequestRecord[]>([]);
+  const [allPaymentRequests, setAllPaymentRequests] = useState<PaymentRequestRecord[]>([]);
+  const [stripeStatus, setStripeStatus] = useState<{
+    stripeConfigured: boolean;
+    webhookConfigured: boolean;
+    telegramAlertsConfigured: boolean;
+  }>({ stripeConfigured: false, webhookConfigured: false, telegramAlertsConfigured: false });
+  const [checkoutBanner, setCheckoutBanner] = useState<{
+    tone: 'success' | 'info' | 'error';
+    message: string;
+  } | null>(null);
   const [activeClipId, setActiveClipId] = useState<string | null>(null);
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [retryCooldownSeconds, setRetryCooldownSeconds] = useState<number | null>(null);
   const [downloadingFormat, setDownloadingFormat] = useState<AudioFormat | null>(null);
+
+  const isOwnerAdmin = isOwnerAdminEmail(user?.email, emailVerified);
 
   // Shared preview / library audio playback controller
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -166,6 +228,7 @@ export default function App() {
   const bookEditSeqRef = useRef<Map<string, number>>(new Map());
   const bookSavedSeqRef = useRef<Map<string, number>>(new Map());
   const audioBufferByIdRef = useRef<Map<string, string>>(new Map());
+  const songAudioByIdRef = useRef<Map<string, string>>(new Map());
   const latestPrefsRef = useRef({
     defaultVoiceId: selectedVoiceId,
     defaultFormat: selectedFormat,
@@ -189,65 +252,64 @@ export default function App() {
     let unsubscribeClips: (() => void) | null = null;
     let unsubscribeBooks: (() => void) | null = null;
     let unsubscribeMeetings: (() => void) | null = null;
+    let unsubscribeSongs: (() => void) | null = null;
+    let unsubscribeBilling: (() => void) | null = null;
+    let unsubscribeBillingConfig: (() => void) | null = null;
+    let unsubscribeUserOrders: (() => void) | null = null;
+    let unsubscribeAllOrders: (() => void) | null = null;
     hydratedPrefsRef.current = false;
 
     const loadUserWorkspace = async () => {
-      const [localSaved, localBooks] = await Promise.all([
+      // Hydrate local IndexedDB caches in the background without blocking Firestore startup
+      const localHydrationPromise = Promise.all([
         loadSavedClips(),
         loadSavedBookProjects(),
-      ]);
-      for (const localClip of localSaved) {
-        if (localClip.wavBase64) {
-          audioBufferByIdRef.current.set(localClip.id, localClip.wavBase64);
+        loadSavedSongs(),
+      ]).then(([localSaved, localBooks, localSongs]) => {
+        if (!active) return { localSaved, localBooks, localSongs };
+        for (const localClip of localSaved) {
+          if (localClip.wavBase64) {
+            audioBufferByIdRef.current.set(localClip.id, localClip.wavBase64);
+          }
         }
-      }
-
-      if (active && localBooks.length > 0) {
-        setBookProjects(localBooks);
-        setActiveBookId((prev) =>
-          localBooks.some((b) => b.id === prev) ? prev : localBooks[0].id,
-        );
-      }
+        for (const localSong of localSongs) {
+          if (localSong.wavBase64) {
+            songAudioByIdRef.current.set(localSong.id, localSong.wavBase64);
+          }
+        }
+        if (localSaved.length > 0) {
+          setClips((prev) => {
+            if (prev.length === 0) return localSaved;
+            return prev.map((c) => {
+              if (c.wavBase64) return c;
+              const cached = audioBufferByIdRef.current.get(c.id);
+              return cached ? { ...c, wavBase64: cached } : c;
+            });
+          });
+        }
+        if (localSongs.length > 0) {
+          setSongs((prev) => {
+            if (prev.length === 0) return localSongs;
+            return prev.map((s) => {
+              if (s.wavBase64) return s;
+              const cached = songAudioByIdRef.current.get(s.id);
+              return cached ? { ...s, wavBase64: cached } : s;
+            });
+          });
+        }
+        if (localBooks.length > 0) {
+          setBookProjects(localBooks);
+          setActiveBookId((prev) =>
+            localBooks.some((b) => b.id === prev) ? prev : localBooks[0].id,
+          );
+        }
+        return { localSaved, localBooks, localSongs };
+      });
 
       if (user && emailVerified) {
-        // 1. Hydrate user profile & saved studio preferences from Firestore
-        try {
-          const restoredPrefs = await upsertFirestoreUserProfile(user, latestPrefsRef.current);
-          if (active) {
-            setSelectedVoiceId(restoredPrefs.defaultVoiceId);
-            setSelectedFormat(restoredPrefs.defaultFormat);
-            setSelectedQuality(restoredPrefs.defaultQuality);
-            setSpeed(restoredPrefs.defaultSpeed);
-            setPitchSemitones(restoredPrefs.defaultPitchSemitones);
-            setNormalize(restoredPrefs.defaultNormalize);
-            hydratedPrefsRef.current = true;
-          }
-        } catch (err) {
-          if (active) {
-            setErrorMessage(formatFriendlySyncError(err));
-          }
-        }
+        const sqlClipsRef: GeneratedClip[] = [];
 
-        // 2. Hydrate full audio buffers from Cloud SQL when available
-        let sqlClips: GeneratedClip[] = [];
-        try {
-          const token = await getIdToken();
-          if (token && active) {
-            await syncAccountProfile(token);
-            sqlClips = await fetchAccountClips(token);
-            for (const clip of sqlClips) {
-              if (clip.wavBase64) {
-                audioBufferByIdRef.current.set(clip.id, clip.wavBase64);
-              }
-            }
-          }
-        } catch {
-          // Firestore remains primary live sync if SQL audio buffer fetch is unavailable
-        }
-
-        if (!active) return;
-
-        // 3. Subscribe to real-time Firestore clips subcollection
+        // 1. Attach Firestore real-time listeners IMMEDIATELY (zero blocking awaits!)
         unsubscribeClips = subscribeToFirestoreClips(
           user.uid,
           (firestoreClips) => {
@@ -260,7 +322,7 @@ export default function App() {
                 wavBase64: cachedWav,
               });
             }
-            for (const sClip of sqlClips) {
+            for (const sClip of sqlClipsRef) {
               if (!mergedById.has(sClip.id)) {
                 mergedById.set(sClip.id, sClip);
               }
@@ -280,6 +342,59 @@ export default function App() {
             }
           },
         );
+
+        // 2. Hydrate user profile & saved studio preferences in parallel (non-blocking)
+        void upsertFirestoreUserProfile(user, latestPrefsRef.current)
+          .then((restoredPrefs) => {
+            if (!active) return;
+            setSelectedVoiceId(restoredPrefs.defaultVoiceId);
+            setSelectedFormat(restoredPrefs.defaultFormat);
+            setSelectedQuality(restoredPrefs.defaultQuality);
+            setSpeed(restoredPrefs.defaultSpeed);
+            setPitchSemitones(restoredPrefs.defaultPitchSemitones);
+            setNormalize(restoredPrefs.defaultNormalize);
+            hydratedPrefsRef.current = true;
+          })
+          .catch((err) => {
+            if (active) {
+              setErrorMessage(formatFriendlySyncError(err));
+            }
+          });
+
+        // 3. Hydrate Cloud SQL profile & audio buffers asynchronously in background
+        void (async () => {
+          try {
+            const token = await getIdToken();
+            if (!token || !active) return;
+            void syncAccountProfile(token).catch(() => {});
+            const fetchedSqlClips = await fetchAccountClips(token);
+            if (!active || fetchedSqlClips.length === 0) return;
+            sqlClipsRef.length = 0;
+            sqlClipsRef.push(...fetchedSqlClips);
+            for (const clip of fetchedSqlClips) {
+              if (clip.wavBase64) {
+                audioBufferByIdRef.current.set(clip.id, clip.wavBase64);
+              }
+            }
+            setClips((prev) => {
+              const mergedById = new Map<string, GeneratedClip>();
+              for (const existing of prev) {
+                const cachedWav = existing.wavBase64 || audioBufferByIdRef.current.get(existing.id) || '';
+                mergedById.set(existing.id, { ...existing, wavBase64: cachedWav });
+              }
+              for (const sClip of fetchedSqlClips) {
+                if (!mergedById.has(sClip.id)) {
+                  mergedById.set(sClip.id, sClip);
+                }
+              }
+              return Array.from(mergedById.values()).sort(
+                (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+              );
+            });
+          } catch {
+            // Firestore remains primary live sync if SQL audio buffer fetch is unavailable
+          }
+        })();
 
         // 4. Subscribe to real-time Firestore Kids' Book projects
         unsubscribeBooks = subscribeToFirestoreBookProjects(
@@ -347,9 +462,150 @@ export default function App() {
             // Keep local meeting reports usable if cloud sync temporarily fails
           },
         );
+
+        // 6. Subscribe to real-time Firestore Original Songs
+        unsubscribeSongs = subscribeToFirestoreSongs(
+          user.uid,
+          (firestoreSongs) => {
+            if (!active) return;
+            setSongs((prevLocal) => {
+              const merged = new Map<string, GeneratedSong>();
+              for (const fsong of firestoreSongs) {
+                const cachedAudio = songAudioByIdRef.current.get(fsong.id) || '';
+                merged.set(fsong.id, {
+                  ...fsong,
+                  wavBase64: cachedAudio,
+                });
+              }
+              for (const loc of prevLocal) {
+                if (!merged.has(loc.id)) {
+                  merged.set(loc.id, loc);
+                }
+              }
+              return Array.from(merged.values()).sort(
+                (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+              );
+            });
+          },
+          () => {
+            // Keep local songs playable if cloud sync temporarily fails
+          },
+        );
+
+        // 7. Billing account, KHQR payout config, and payment orders
+        void ensureUserBillingAccount(user.uid).catch(() => {
+          // Default starter state already populated locally
+        });
+        unsubscribeBilling = subscribeToUserBillingAccount(
+          user.uid,
+          (acc) => {
+            if (active) setBillingAccount(acc);
+          },
+          () => {},
+        );
+        unsubscribeBillingConfig = subscribeToStudioBillingConfig(
+          (cfg) => {
+            if (active) setStudioBillingConfig(cfg);
+          },
+          () => {},
+        );
+        unsubscribeUserOrders = subscribeToUserPaymentRequests(
+          user.uid,
+          (orders) => {
+            if (active) setUserPaymentRequests(orders);
+          },
+          () => {},
+        );
+        if (isOwnerAdminEmail(user.email, emailVerified)) {
+          unsubscribeAllOrders = subscribeToAllPaymentRequests(
+            (orders) => {
+              if (active) setAllPaymentRequests(orders);
+            },
+            () => {},
+          );
+        }
+
+        // Check Stripe status and verify any returning Stripe Checkout session
+        void (async () => {
+          try {
+            const token = await getIdToken();
+            if (!token || !active) return;
+
+            const statusRes = await fetch('/api/billing/status', {
+              headers: { Authorization: `Bearer ${token}` },
+            });
+            if (statusRes.ok && active) {
+              const statusData = (await statusRes.json()) as {
+                stripeConfigured?: boolean;
+                webhookConfigured?: boolean;
+                telegramAlertsConfigured?: boolean;
+              };
+              setStripeStatus({
+                stripeConfigured: Boolean(statusData.stripeConfigured),
+                webhookConfigured: Boolean(statusData.webhookConfigured),
+                telegramAlertsConfigured: Boolean(statusData.telegramAlertsConfigured),
+              });
+            }
+
+            const params = new URLSearchParams(window.location.search);
+            const checkoutParam = params.get('checkout');
+            const sessionId = params.get('session_id');
+            if (checkoutParam === 'canceled' && active) {
+              setActiveTab('billing');
+              setCheckoutBanner({
+                tone: 'info',
+                message: 'Stripe Checkout was canceled. No charge was made.',
+              });
+              window.history.replaceState({}, '', window.location.pathname);
+            } else if (checkoutParam === 'success' && sessionId && active) {
+              setActiveTab('billing');
+              const verifyRes = await fetch('/api/billing/verify-checkout', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify({ sessionId }),
+              });
+              const verifyData = (await verifyRes.json().catch(() => ({}))) as {
+                verified?: boolean;
+                itemId?: CheckoutItemId;
+                itemName?: string;
+                creditsGranted?: number;
+                error?: string;
+              };
+              window.history.replaceState({}, '', window.location.pathname);
+              if (verifyRes.ok && verifyData.verified && verifyData.itemId && active) {
+                await createPaymentRequest({
+                  id: `stripe-${sessionId.slice(-18).replace(/[^a-zA-Z0-9_-]/g, '')}`,
+                  userId: user.uid,
+                  userEmail: user.email || `${user.uid}@users.samleng.app`,
+                  userName: user.displayName || 'Stripe Customer',
+                  itemId: verifyData.itemId,
+                  paymentMethod: 'stripe',
+                  transactionRef: sessionId,
+                  payerName: user.displayName || user.email || 'Stripe Customer',
+                  note: 'Verified paid via Stripe Checkout',
+                }).catch(() => {});
+                setCheckoutBanner({
+                  tone: 'success',
+                  message: `Payment confirmed for ${verifyData.itemName} (+${verifyData.creditsGranted} credits). Your Stripe receipt has been logged in My Orders.`,
+                });
+              } else if (active) {
+                setCheckoutBanner({
+                  tone: 'error',
+                  message: verifyData.error || 'Could not verify Stripe Checkout session.',
+                });
+              }
+            }
+          } catch {
+            // Non-blocking billing status check
+          }
+        })();
         return;
       }
 
+      const { localSaved } = await localHydrationPromise;
       if (!active) return;
       setClips(localSaved);
       setActiveClipId(localSaved[0]?.id ?? null);
@@ -367,6 +623,21 @@ export default function App() {
       }
       if (unsubscribeMeetings) {
         unsubscribeMeetings();
+      }
+      if (unsubscribeSongs) {
+        unsubscribeSongs();
+      }
+      if (unsubscribeBilling) {
+        unsubscribeBilling();
+      }
+      if (unsubscribeBillingConfig) {
+        unsubscribeBillingConfig();
+      }
+      if (unsubscribeUserOrders) {
+        unsubscribeUserOrders();
+      }
+      if (unsubscribeAllOrders) {
+        unsubscribeAllOrders();
       }
     };
   }, [user, emailVerified, authLoading, getIdToken]);
@@ -615,6 +886,7 @@ export default function App() {
       setActiveClipId(newClip.id);
       await saveClipToStorage(newClip);
       if (user) {
+        void consumeUserBillingCredits(user.uid, CREDIT_COSTS.voiceClip).catch(() => {});
         try {
           await saveFirestoreClip(user.uid, newClip);
         } catch (saveErr) {
@@ -1003,6 +1275,187 @@ export default function App() {
     setActiveTab('studio');
   };
 
+  const handleSaveSong = async (song: GeneratedSong) => {
+    if (song.wavBase64) {
+      songAudioByIdRef.current.set(song.id, song.wavBase64);
+    }
+    setSongs((prev) => [song, ...prev.filter((s) => s.id !== song.id)]);
+    await saveSongToStorage(song);
+    if (user) {
+      void consumeUserBillingCredits(user.uid, CREDIT_COSTS.songProduce).catch(() => {});
+      try {
+        if (!hydratedPrefsRef.current) {
+          await upsertFirestoreUserProfile(user, latestPrefsRef.current);
+          hydratedPrefsRef.current = true;
+        }
+        await saveFirestoreSong(user.uid, song);
+      } catch {
+        // Local copy with audio is already saved; non-blocking cloud sync
+      }
+    }
+  };
+
+  const handleDeleteSong = async (songId: string) => {
+    songAudioByIdRef.current.delete(songId);
+    setSongs((prev) => prev.filter((s) => s.id !== songId));
+    await deleteSongFromStorage(songId);
+    if (user) {
+      void deleteFirestoreSong(user.uid, songId).catch(() => {
+        // Non-blocking cleanup
+      });
+    }
+  };
+
+  const handleStartStripeCheckout = async (
+    itemId: CheckoutItemId,
+  ): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const token = await getIdToken();
+      if (!token) {
+        return { ok: false, error: 'Please sign in again before starting checkout.' };
+      }
+      const res = await fetch('/api/billing/create-checkout', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ itemId }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
+      if (!res.ok || !data.url) {
+        return {
+          ok: false,
+          error: data.error || 'Could not start Stripe Checkout. Please try Cambodia KHQR below.',
+        };
+      }
+      window.location.assign(data.url);
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to start Stripe Checkout.',
+      };
+    }
+  };
+
+  const handleSubmitManualPayment = async (payload: {
+    itemId: CheckoutItemId;
+    paymentMethod: PaymentMethodId;
+    transactionRef: string;
+    payerName: string;
+    note: string;
+  }): Promise<{ ok: boolean; telegramNotified?: boolean; error?: string }> => {
+    if (!user) {
+      return { ok: false, error: 'Please sign in first.' };
+    }
+    try {
+      await createPaymentRequest({
+        userId: user.uid,
+        userEmail: user.email || `${user.uid}@users.samleng.app`,
+        userName: user.displayName || payload.payerName,
+        itemId: payload.itemId,
+        paymentMethod: payload.paymentMethod,
+        transactionRef: payload.transactionRef,
+        payerName: payload.payerName,
+        note: payload.note,
+      });
+
+      let telegramNotified = false;
+      try {
+        const token = await getIdToken();
+        if (token) {
+          const notifyRes = await fetch('/api/billing/notify-telegram', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              ...payload,
+              khrRate: studioBillingConfig.khrRate,
+            }),
+          });
+          if (notifyRes.ok) {
+            const notifyJson = (await notifyRes.json().catch(() => ({}))) as { sent?: boolean };
+            telegramNotified = Boolean(notifyJson.sent);
+          }
+        }
+      } catch {
+        // Non-blocking alert; order is already safely saved in Firestore
+      }
+
+      return { ok: true, telegramNotified };
+    } catch (err) {
+      return { ok: false, error: formatFriendlySyncError(err) };
+    }
+  };
+
+  const handleSendTestTelegramAlert = async (): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const token = await getIdToken();
+      if (!token) {
+        return { ok: false, error: 'Please sign in with your owner account first.' };
+      }
+      const res = await fetch('/api/billing/telegram-test', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        configured?: boolean;
+        error?: string;
+      };
+      if (typeof data.configured === 'boolean') {
+        setStripeStatus((prev) => ({
+          ...prev,
+          telegramAlertsConfigured: data.configured as boolean,
+        }));
+      }
+      if (!res.ok || !data.ok) {
+        return {
+          ok: false,
+          error:
+            data.error ||
+            `Could not send test Telegram alert (HTTP ${res.status}). Please refresh the page and try again.`,
+        };
+      }
+      setStripeStatus((prev) => ({ ...prev, telegramAlertsConfigured: true }));
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to send test Telegram alert right now.',
+      };
+    }
+  };
+
+  const handleSaveStudioBillingConfig = async (
+    config: Omit<StudioBillingConfig, 'updatedAt'>,
+  ): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      await saveStudioBillingConfig(config);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: formatFriendlySyncError(err) };
+    }
+  };
+
+  const handleReviewPaymentRequest = async (
+    request: PaymentRequestRecord,
+    decision: 'approved' | 'declined',
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!user?.email) {
+      return { ok: false, error: 'Owner admin account required.' };
+    }
+    try {
+      await reviewPaymentRequest(request, decision, user.email);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: formatFriendlySyncError(err) };
+    }
+  };
+
   if (authLoading) {
     return (
       <div className="min-h-screen bg-canvas flex flex-col items-center justify-center gap-3 px-4">
@@ -1026,7 +1479,6 @@ export default function App() {
         onClearError={clearAuthError}
         onSignInWithGoogle={signInWithGoogle}
         onSignInWithEmail={signInWithEmail}
-        onSignUpWithEmail={signUpWithEmail}
         onSendPasswordReset={sendPasswordReset}
         onResendVerification={resendVerificationEmail}
         onRefreshSession={refreshUserSession}
@@ -1053,7 +1505,15 @@ export default function App() {
         onStartNewProduction={() => handleStartProduction('audiobook')}
         clipCount={clips.length}
         voiceCount={VOICE_PROFILES.length}
+        songCount={songs.length}
         meetingCount={meetingReports.length}
+        planLabel={getPlanSpecById(billingAccount.planId).name}
+        creditsBalance={billingAccount.creditsBalance}
+        pendingPaymentsCount={
+          isOwnerAdmin
+            ? allPaymentRequests.filter((r) => r.status === 'pending').length
+            : 0
+        }
         user={user}
         authLoading={authLoading}
         signingIn={signingIn}
@@ -1078,82 +1538,6 @@ export default function App() {
           </div>
         )}
 
-        {activeTab === 'audiobook' && (
-          <AudiobookPodcastView
-            initialFormat={audiobookLaunchFormat}
-            savedBooks={bookProjects}
-            clips={clips}
-            activeClip={activeClip}
-            onSelectClip={setActiveClipId}
-            isGeneratingAudio={isGenerating}
-            errorMessage={errorMessage}
-            retryCooldownSeconds={retryCooldownSeconds}
-            onDismissError={() => {
-              setErrorMessage(null);
-              setRetryCooldownSeconds(null);
-            }}
-            downloadingFormat={downloadingFormat}
-            selectedFormat={selectedFormat}
-            onFormatChange={setSelectedFormat}
-            selectedQuality={selectedQuality}
-            onQualityChange={setSelectedQuality}
-            previewingVoiceId={previewingVoiceId}
-            loadingPreviewVoiceId={loadingPreviewVoiceId}
-            onPreviewVoice={(id, style) => void handlePreviewVoice(id, style ?? deliveryStyle)}
-            onDownloadFormat={handleDownloadFormat}
-            onGenerateProductionAudio={synthesizeAndSaveClip}
-            onOpenInVoiceStudio={handleOpenProductionInVoiceStudio}
-          />
-        )}
-
-        {activeTab === 'studio' && (
-          <StudioWorkspace
-            mode={mode}
-            onModeChange={setMode}
-            title={title}
-            onTitleChange={setTitle}
-            scriptText={scriptText}
-            onScriptTextChange={setScriptText}
-            selectedVoiceId={selectedVoiceId}
-            onSelectVoice={setSelectedVoiceId}
-            selectedVoiceBId={selectedVoiceBId}
-            onSelectVoiceB={setSelectedVoiceBId}
-            deliveryStyle={deliveryStyle}
-            onDeliveryStyleChange={setDeliveryStyle}
-            deliveryStyleB={deliveryStyleB}
-            onDeliveryStyleBChange={setDeliveryStyleB}
-            customDirection={customDirection}
-            onCustomDirectionChange={setCustomDirection}
-            speed={speed}
-            onSpeedChange={setSpeed}
-            pitchSemitones={pitchSemitones}
-            onPitchChange={setPitchSemitones}
-            normalize={normalize}
-            onNormalizeChange={setNormalize}
-            selectedFormat={selectedFormat}
-            onFormatChange={setSelectedFormat}
-            selectedQuality={selectedQuality}
-            onQualityChange={setSelectedQuality}
-            isGenerating={isGenerating}
-            errorMessage={errorMessage}
-            retryCooldownSeconds={retryCooldownSeconds}
-            onDismissError={() => {
-              setErrorMessage(null);
-              setRetryCooldownSeconds(null);
-            }}
-            onGenerate={handleGenerate}
-            activeClip={activeClip}
-            downloadingFormat={downloadingFormat}
-            onDownloadFormat={handleDownloadFormat}
-            previewingVoiceId={previewingVoiceId}
-            loadingPreviewVoiceId={loadingPreviewVoiceId}
-            onPreviewVoice={(id) => void handlePreviewVoice(id, deliveryStyle)}
-            onLoadSample={handleLoadSample}
-            onOpenFullCatalog={() => setActiveTab('voices')}
-            onImportTextClick={() => fileInputRef.current?.click()}
-          />
-        )}
-
         <Suspense
           fallback={
             <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-10 text-sm text-slate-500">
@@ -1161,6 +1545,90 @@ export default function App() {
             </div>
           }
         >
+          {activeTab === 'audiobook' && (
+            <AudiobookPodcastView
+              initialFormat={audiobookLaunchFormat}
+              savedBooks={bookProjects}
+              clips={clips}
+              activeClip={activeClip}
+              onSelectClip={setActiveClipId}
+              isGeneratingAudio={isGenerating}
+              errorMessage={errorMessage}
+              retryCooldownSeconds={retryCooldownSeconds}
+              onDismissError={() => {
+                setErrorMessage(null);
+                setRetryCooldownSeconds(null);
+              }}
+              downloadingFormat={downloadingFormat}
+              selectedFormat={selectedFormat}
+              onFormatChange={setSelectedFormat}
+              selectedQuality={selectedQuality}
+              onQualityChange={setSelectedQuality}
+              previewingVoiceId={previewingVoiceId}
+              loadingPreviewVoiceId={loadingPreviewVoiceId}
+              onPreviewVoice={(id, style) => void handlePreviewVoice(id, style ?? deliveryStyle)}
+              onDownloadFormat={handleDownloadFormat}
+              onGenerateProductionAudio={synthesizeAndSaveClip}
+              onOpenInVoiceStudio={handleOpenProductionInVoiceStudio}
+            />
+          )}
+
+          {activeTab === 'studio' && (
+            <StudioWorkspace
+              mode={mode}
+              onModeChange={setMode}
+              title={title}
+              onTitleChange={setTitle}
+              scriptText={scriptText}
+              onScriptTextChange={setScriptText}
+              selectedVoiceId={selectedVoiceId}
+              onSelectVoice={setSelectedVoiceId}
+              selectedVoiceBId={selectedVoiceBId}
+              onSelectVoiceB={setSelectedVoiceBId}
+              deliveryStyle={deliveryStyle}
+              onDeliveryStyleChange={setDeliveryStyle}
+              deliveryStyleB={deliveryStyleB}
+              onDeliveryStyleBChange={setDeliveryStyleB}
+              customDirection={customDirection}
+              onCustomDirectionChange={setCustomDirection}
+              speed={speed}
+              onSpeedChange={setSpeed}
+              pitchSemitones={pitchSemitones}
+              onPitchChange={setPitchSemitones}
+              normalize={normalize}
+              onNormalizeChange={setNormalize}
+              selectedFormat={selectedFormat}
+              onFormatChange={setSelectedFormat}
+              selectedQuality={selectedQuality}
+              onQualityChange={setSelectedQuality}
+              isGenerating={isGenerating}
+              errorMessage={errorMessage}
+              retryCooldownSeconds={retryCooldownSeconds}
+              onDismissError={() => {
+                setErrorMessage(null);
+                setRetryCooldownSeconds(null);
+              }}
+              onGenerate={handleGenerate}
+              activeClip={activeClip}
+              downloadingFormat={downloadingFormat}
+              onDownloadFormat={handleDownloadFormat}
+              previewingVoiceId={previewingVoiceId}
+              loadingPreviewVoiceId={loadingPreviewVoiceId}
+              onPreviewVoice={(id) => void handlePreviewVoice(id, deliveryStyle)}
+              onLoadSample={handleLoadSample}
+              onOpenFullCatalog={() => setActiveTab('voices')}
+              onImportTextClick={() => fileInputRef.current?.click()}
+            />
+          )}
+          {activeTab === 'song' && (
+            <SongStudioView
+              songs={songs}
+              onSaveSong={handleSaveSong}
+              onDeleteSong={handleDeleteSong}
+              selectedQuality={selectedQuality}
+            />
+          )}
+
           {activeTab === 'meeting' && (
             <MeetingReportView
               savedReports={meetingReports}
@@ -1223,6 +1691,28 @@ export default function App() {
               onClearAll={() => void handleClearLibrary()}
               onGoToStudio={() => handleStartProduction('audiobook')}
               selectedQuality={selectedQuality}
+            />
+          )}
+
+          {activeTab === 'billing' && (
+            <BillingView
+              account={billingAccount}
+              studioConfig={studioBillingConfig}
+              userRequests={userPaymentRequests}
+              allRequests={allPaymentRequests}
+              isOwnerAdmin={isOwnerAdmin}
+              userName={user.displayName || ''}
+              userEmail={user.email || ''}
+              stripeConfigured={stripeStatus.stripeConfigured}
+              webhookConfigured={stripeStatus.webhookConfigured}
+              telegramAlertsConfigured={stripeStatus.telegramAlertsConfigured}
+              checkoutBanner={checkoutBanner}
+              onDismissCheckoutBanner={() => setCheckoutBanner(null)}
+              onStartStripeCheckout={handleStartStripeCheckout}
+              onSubmitManualPayment={handleSubmitManualPayment}
+              onSendTestTelegramAlert={handleSendTestTelegramAlert}
+              onSaveStudioConfig={handleSaveStudioBillingConfig}
+              onReviewRequest={handleReviewPaymentRequest}
             />
           )}
 

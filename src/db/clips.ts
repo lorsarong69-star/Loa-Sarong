@@ -17,7 +17,7 @@ export async function listUserAudioClips(userUid: string): Promise<GeneratedClip
       .from(audioClips)
       .where(eq(audioClips.userUid, userUid))
       .orderBy(desc(audioClips.createdAt))
-      .limit(40);
+      .limit(15);
 
     return rows.map((row) => ({
       id: row.clientId,

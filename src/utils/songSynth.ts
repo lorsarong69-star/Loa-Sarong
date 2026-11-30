@@ -1,5 +1,5 @@
-import type { SongGenreId, SongMoodId } from '../types/song';
-import { chordNameToMidiNotes } from './songUtils';
+import type { SongGenreId, SongMoodId } from '../types/song.ts';
+import { chordNameToMidiNotes } from './songUtils.ts';
 
 const SAMPLE_RATE = 44100;
 const TWO_PI = Math.PI * 2;

@@ -4,10 +4,13 @@ import {
   BookMarked,
   ChevronRight,
   ClipboardList,
+  Coins,
+  Crown,
   FolderKanban,
   LogOut,
   Menu,
   Mic,
+  Music2,
   Plus,
   Users,
   X,
@@ -23,7 +26,11 @@ interface AppShellProps {
   onStartNewProduction: () => void;
   clipCount: number;
   voiceCount: number;
+  songCount?: number;
   meetingCount?: number;
+  planLabel?: string;
+  creditsBalance?: number;
+  pendingPaymentsCount?: number;
   user: User | null;
   authLoading: boolean;
   signingIn: boolean;
@@ -45,9 +52,11 @@ interface NavGroup {
 const PAGE_META: Record<WorkspaceTab, { section: string; title: string }> = {
   audiobook: { section: 'Create', title: 'Audiobook & Podcast' },
   studio: { section: 'Create', title: 'Voice Studio' },
+  song: { section: 'Create', title: 'Song Studio' },
   meeting: { section: 'Create', title: 'Meeting Report' },
   library: { section: 'Manage', title: 'Audio Library' },
   voices: { section: 'Manage', title: 'Voice Catalog' },
+  billing: { section: 'Manage', title: 'Plans & Billing' },
   formats: { section: 'Resources', title: 'Format Guide' },
   books: { section: 'Create', title: 'Storybooks' },
   animation: { section: 'Create', title: 'Animation' },
@@ -59,7 +68,11 @@ export function AppShell({
   onStartNewProduction,
   clipCount,
   voiceCount,
+  songCount = 0,
   meetingCount = 0,
+  planLabel = 'Starter',
+  creditsBalance = 15,
+  pendingPaymentsCount = 0,
   user,
   authLoading,
   signingIn,
@@ -87,6 +100,12 @@ export function AppShell({
         { id: 'audiobook', label: 'Audiobook & Podcast', icon: BookAudio },
         { id: 'studio', label: 'Voice Studio', icon: Mic },
         {
+          id: 'song',
+          label: 'Song Studio',
+          icon: Music2,
+          count: songCount > 0 ? songCount : undefined,
+        },
+        {
           id: 'meeting',
           label: 'Meeting Report',
           icon: ClipboardList,
@@ -99,6 +118,12 @@ export function AppShell({
       items: [
         { id: 'library', label: 'Audio Library', icon: FolderKanban, count: clipCount },
         { id: 'voices', label: 'Voice Catalog', icon: Users, count: voiceCount },
+        {
+          id: 'billing',
+          label: 'Plans & Billing',
+          icon: Crown,
+          count: pendingPaymentsCount > 0 ? pendingPaymentsCount : undefined,
+        },
       ],
     },
     {
@@ -210,8 +235,33 @@ export function AppShell({
         ))}
       </nav>
 
-      {/* Account Footer */}
-      <div className="p-3 border-t border-slate-200/90 shrink-0">
+      {/* Plan & Credits Quick Summary + Account Footer */}
+      <div className="p-3 border-t border-slate-200/90 space-y-2.5 shrink-0">
+        {user && (
+          <button
+            type="button"
+            onClick={() => handleNavigate('billing')}
+            className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-left transition-colors ${
+              activeTab === 'billing'
+                ? 'bg-navy-50 border-navy-200 text-navy-900'
+                : 'bg-gold-50/70 hover:bg-gold-50 border-gold-200/80 text-navy-950'
+            }`}
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <Coins className="w-4 h-4 text-gold-700 shrink-0" aria-hidden="true" />
+              <span className="min-w-0">
+                <span className="block text-[11px] font-semibold uppercase tracking-wider text-gold-800 truncate">
+                  {planLabel}
+                </span>
+                <span className="block text-xs font-bold font-mono tabular-nums text-navy-950">
+                  {creditsBalance} credits
+                </span>
+              </span>
+            </span>
+            <span className="text-[11px] font-semibold text-navy-700 shrink-0">Upgrade</span>
+          </button>
+        )}
+
         {!authLoading &&
           (user ? (
             <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-canvas border border-slate-200/80">
@@ -328,7 +378,10 @@ export function AppShell({
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            {activeTab !== 'audiobook' && activeTab !== 'studio' && activeTab !== 'meeting' && (
+            {activeTab !== 'audiobook' &&
+              activeTab !== 'studio' &&
+              activeTab !== 'song' &&
+              activeTab !== 'meeting' && (
               <StudioButton variant="primary" size="sm" onClick={onStartNewProduction}>
                 <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                 <span className="hidden sm:inline">New Production</span>

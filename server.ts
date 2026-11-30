@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import compression from 'compression';
 import express from 'express';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
@@ -81,6 +82,22 @@ import {
   validateSongProduceInput,
 } from './src/utils/songUtils.ts';
 import { synthesizeSongBackingWav } from './src/utils/songSynth.ts';
+import {
+  BILLING_CATALOG,
+  isOwnerAdminEmail,
+  parseStripeSignatureHeader,
+  validateCheckoutItemInput,
+  validateManualPaymentSubmission,
+} from './src/utils/billingUtils.ts';
+import {
+  buildTelegramApiUrl,
+  diagnoseTelegramConfig,
+  formatFriendlyTelegramApiError,
+  formatTelegramPaymentAlertHtml,
+  formatTelegramTestAlertHtml,
+  isValidTelegramBotToken,
+  isValidTelegramChatId,
+} from './src/utils/telegramUtils.ts';
 import type { UploadedBookFileFormat } from './src/types/audiobook.ts';
 import {
   clearUserAudioClips,
@@ -1094,11 +1111,19 @@ const previewCache = new Map<string, { wavBase64: string; durationSeconds: numbe
 
 async function startServer() {
   const app = express();
+  app.use(compression({ threshold: 1024 }));
   app.use((_req, res, next) => {
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
     next();
   });
-  app.use(express.json({ limit: '45mb' }));
+  app.use(
+    express.json({
+      limit: '45mb',
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
+      },
+    }),
+  );
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, model: TTS_MODEL });
@@ -2895,6 +2920,435 @@ async function startServer() {
         retryAfterSeconds: formatted.retryAfterSeconds,
       });
     }
+  });
+
+  function isStripeKeyConfigured(): boolean {
+    const key = process.env.STRIPE_SECRET_KEY?.trim() || '';
+    return key.length > 10 && !key.startsWith('MY_') && !key.startsWith('sk_test_placeholder');
+  }
+
+  function isTelegramAlertsConfigured(): boolean {
+    return (
+      isValidTelegramBotToken(process.env.TELEGRAM_BOT_TOKEN) &&
+      isValidTelegramChatId(process.env.TELEGRAM_CHAT_ID)
+    );
+  }
+
+  const telegramNotifyBuckets = new Map<string, number[]>();
+
+  function consumeTelegramRateLimit(uid: string): boolean {
+    const now = Date.now();
+    const windowMs = 10 * 60 * 1000;
+    const recent = (telegramNotifyBuckets.get(uid) ?? []).filter((ts) => now - ts < windowMs);
+    if (recent.length >= 5) {
+      telegramNotifyBuckets.set(uid, recent);
+      return false;
+    }
+    recent.push(now);
+    telegramNotifyBuckets.set(uid, recent);
+    return true;
+  }
+
+  async function detectRecentTelegramChatId(botToken: string): Promise<string | null> {
+    const updatesUrl = buildTelegramApiUrl(botToken, 'getUpdates');
+    if (!updatesUrl) return null;
+    try {
+      const res = await fetch(`${updatesUrl}?limit=10`, {
+        method: 'GET',
+        signal: AbortSignal.timeout(6000),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        result?: Array<{
+          message?: { chat?: { id?: number | string } };
+          my_chat_member?: { chat?: { id?: number | string } };
+        }>;
+      };
+      if (!res.ok || !json.ok || !Array.isArray(json.result)) return null;
+      for (let i = json.result.length - 1; i >= 0; i -= 1) {
+        const entry = json.result[i];
+        const rawId = entry?.message?.chat?.id ?? entry?.my_chat_member?.chat?.id;
+        if (rawId !== undefined && rawId !== null) {
+          const candidate = String(rawId).trim();
+          if (isValidTelegramChatId(candidate)) {
+            return candidate;
+          }
+        }
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function sendTelegramBotMessage(
+    htmlText: string,
+    options?: { includeChatIdHint?: boolean },
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    const diag = diagnoseTelegramConfig(
+      process.env.TELEGRAM_BOT_TOKEN,
+      process.env.TELEGRAM_CHAT_ID,
+    );
+    if (!diag.ok) {
+      if (options?.includeChatIdHint && diag.tokenValid && diag.botToken) {
+        const detected = await detectRecentTelegramChatId(diag.botToken);
+        if (detected) {
+          return {
+            ok: false,
+            error: `${diag.error} Tip: Your bot recently saw Chat ID ${detected} — paste that number into TELEGRAM_CHAT_ID and click Apply.`,
+          };
+        }
+      }
+      return { ok: false, error: diag.error };
+    }
+
+    const endpoint = buildTelegramApiUrl(diag.botToken, 'sendMessage');
+    if (!endpoint) {
+      return {
+        ok: false,
+        error: 'TELEGRAM_BOT_TOKEN format looks invalid. Copy the full token from @BotFather.',
+      };
+    }
+
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: diag.chatId,
+        text: htmlText,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+
+    const data = (await response.json().catch(() => ({}))) as {
+      ok?: boolean;
+      description?: string;
+    };
+    if (!response.ok || !data.ok) {
+      let detectedChatId: string | null = null;
+      const desc = typeof data.description === 'string' ? data.description : '';
+      if (
+        options?.includeChatIdHint &&
+        /chat not found|initiate conversation/i.test(desc)
+      ) {
+        detectedChatId = await detectRecentTelegramChatId(diag.botToken);
+      }
+      return {
+        ok: false,
+        error: formatFriendlyTelegramApiError(desc, detectedChatId),
+      };
+    }
+    return { ok: true };
+  }
+
+  function resolveSafeBaseUrl(req: express.Request): string {
+    const configured = process.env.APP_URL?.trim();
+    if (configured && /^https?:\/\//i.test(configured)) {
+      return configured.replace(/\/+$/, '');
+    }
+    const proto = req.headers['x-forwarded-proto'] === 'https' ? 'https' : req.protocol || 'http';
+    const host = req.get('host') || `localhost:${PORT}`;
+    return `${proto}://${host}`;
+  }
+
+  app.get('/api/billing/status', requireAuth, (_req: AuthRequest, res) => {
+    const stripeConfigured = isStripeKeyConfigured();
+    const webhookConfigured = Boolean(
+      process.env.STRIPE_WEBHOOK_SECRET &&
+        process.env.STRIPE_WEBHOOK_SECRET.trim().length > 10 &&
+        !process.env.STRIPE_WEBHOOK_SECRET.trim().startsWith('MY_'),
+    );
+    return res.json({
+      stripeConfigured,
+      webhookConfigured,
+      telegramAlertsConfigured: isTelegramAlertsConfigured(),
+      catalog: BILLING_CATALOG,
+    });
+  });
+
+  app.post('/api/billing/notify-telegram', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      if (!uid) {
+        return res.status(401).json({ error: 'Please sign in first.' });
+      }
+      if (!isTelegramAlertsConfigured()) {
+        return res.json({ sent: false, configured: false });
+      }
+      if (!consumeTelegramRateLimit(uid)) {
+        return res.status(429).json({
+          sent: false,
+          configured: true,
+          error: 'Too many payment alerts in a short time. Please wait a few minutes.',
+        });
+      }
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const validated = validateManualPaymentSubmission({
+        itemId: typeof body.itemId === 'string' ? body.itemId : '',
+        paymentMethod: typeof body.paymentMethod === 'string' ? body.paymentMethod : 'khqr-aba',
+        transactionRef: typeof body.transactionRef === 'string' ? body.transactionRef : '',
+        payerName: typeof body.payerName === 'string' ? body.payerName : '',
+        note: typeof body.note === 'string' ? body.note : '',
+      });
+      if (!validated.ok) {
+        return res.status(400).json({ sent: false, error: validated.error });
+      }
+
+      const htmlText = formatTelegramPaymentAlertHtml({
+        item: validated.item,
+        paymentMethod: validated.paymentMethod,
+        transactionRef: validated.transactionRef,
+        payerName: validated.payerName,
+        customerEmail: req.user?.email || `${uid}@users.samleng.app`,
+        note: validated.note,
+        khrRate: typeof body.khrRate === 'number' ? body.khrRate : undefined,
+        appUrl: resolveSafeBaseUrl(req),
+      });
+
+      const delivered = await sendTelegramBotMessage(htmlText);
+      if (!delivered.ok) {
+        // Return 200 with structured JSON so upstream proxies never replace the error body with an HTML 502 page.
+        return res.status(200).json({ sent: false, configured: true, error: delivered.error });
+      }
+      return res.json({ sent: true, configured: true });
+    } catch {
+      return res.status(200).json({
+        sent: false,
+        configured: isTelegramAlertsConfigured(),
+        error: 'Could not send Telegram alert right now.',
+      });
+    }
+  });
+
+  app.post('/api/billing/telegram-test', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const email = req.user?.email || '';
+      const verified = Boolean(req.user?.email_verified);
+      if (!isOwnerAdminEmail(email, verified)) {
+        return res.status(403).json({ error: 'Only the verified studio owner can send test alerts.' });
+      }
+      const configured = isTelegramAlertsConfigured();
+      const htmlText = formatTelegramTestAlertHtml(email, resolveSafeBaseUrl(req));
+      const delivered = await sendTelegramBotMessage(htmlText, { includeChatIdHint: true });
+      if (!delivered.ok) {
+        // Return 200 with ok:false so reverse proxies never replace our diagnostic JSON with a generic 502/503 page.
+        return res.status(200).json({ ok: false, configured, error: delivered.error });
+      }
+      return res.json({ ok: true, configured: true });
+    } catch {
+      return res.status(200).json({
+        ok: false,
+        configured: isTelegramAlertsConfigured(),
+        error: 'Unable to reach Telegram right now. Please try again in a moment.',
+      });
+    }
+  });
+
+  app.post('/api/billing/create-checkout', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      if (!uid) {
+        return res.status(401).json({ error: 'Please sign in before starting checkout.' });
+      }
+
+      const validated = validateCheckoutItemInput((req.body ?? {}) as Record<string, unknown>);
+      if (!validated.ok) {
+        return res.status(validated.status).json({ error: validated.error });
+      }
+      const { item } = validated;
+
+      const stripeSecretKey = process.env.STRIPE_SECRET_KEY?.trim() || '';
+      if (!isStripeKeyConfigured()) {
+        return res.status(503).json({
+          error:
+            'Card checkout is not enabled yet. The app owner can add STRIPE_SECRET_KEY in Settings > Secrets, or you can complete payment via Cambodia KHQR / ABA Bank transfer below.',
+          stripeConfigured: false,
+        });
+      }
+
+      const baseUrl = resolveSafeBaseUrl(req);
+      const params = new URLSearchParams();
+      params.set('mode', item.kind === 'subscription' ? 'subscription' : 'payment');
+      params.set('success_url', `${baseUrl}/?checkout=success&session_id={CHECKOUT_SESSION_ID}`);
+      params.set('cancel_url', `${baseUrl}/?checkout=canceled`);
+      params.set('client_reference_id', uid);
+      if (req.user?.email) {
+        params.set('customer_email', req.user.email);
+      }
+      params.set('metadata[userId]', uid);
+      params.set('metadata[itemId]', item.id);
+      params.set('metadata[creditsGranted]', String(item.creditsGranted));
+      params.set('line_items[0][quantity]', '1');
+      params.set('line_items[0][price_data][currency]', 'usd');
+      params.set('line_items[0][price_data][unit_amount]', String(item.priceCents));
+      params.set('line_items[0][price_data][product_data][name]', `Samleng Studio — ${item.name}`);
+      params.set(
+        'line_items[0][price_data][product_data][description]',
+        `${item.creditsGranted} Studio Credits for Khmer & English Voice, Song, Audiobook & Meeting Studio`,
+      );
+      if (item.kind === 'subscription') {
+        params.set(
+          'line_items[0][price_data][recurring][interval]',
+          item.cycle === 'yearly' ? 'year' : 'month',
+        );
+      }
+
+      const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${stripeSecretKey}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: params.toString(),
+      });
+
+      const stripeJson = (await stripeRes.json().catch(() => ({}))) as {
+        id?: string;
+        url?: string;
+        error?: { message?: string };
+      };
+
+      if (!stripeRes.ok || !stripeJson.url || !stripeJson.id) {
+        return res.status(502).json({
+          error:
+            stripeJson.error?.message ||
+            'Could not start Stripe Checkout right now. Please try again or use KHQR bank transfer.',
+        });
+      }
+
+      return res.json({
+        sessionId: stripeJson.id,
+        url: stripeJson.url,
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Unable to start Stripe Checkout right now.';
+      return res.status(500).json({ error: message });
+    }
+  });
+
+  app.post('/api/billing/verify-checkout', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      if (!uid) {
+        return res.status(401).json({ error: 'Unauthorized' });
+      }
+      const sessionId =
+        typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim() : '';
+      if (!/^cs_[a-zA-Z0-9_]{8,120}$/.test(sessionId)) {
+        return res.status(400).json({ error: 'Invalid Stripe Checkout session ID.' });
+      }
+
+      const stripeSecretKey = process.env.STRIPE_SECRET_KEY?.trim() || '';
+      if (!isStripeKeyConfigured()) {
+        return res.status(503).json({ error: 'Stripe is not configured on this server.' });
+      }
+
+      const stripeRes = await fetch(
+        `https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`,
+        {
+          headers: {
+            Authorization: `Bearer ${stripeSecretKey}`,
+          },
+        },
+      );
+
+      const session = (await stripeRes.json().catch(() => ({}))) as {
+        id?: string;
+        payment_status?: string;
+        amount_total?: number;
+        client_reference_id?: string;
+        metadata?: { userId?: string; itemId?: string };
+        error?: { message?: string };
+      };
+
+      if (!stripeRes.ok || !session.id) {
+        return res.status(502).json({
+          error: session.error?.message || 'Could not verify Stripe session.',
+        });
+      }
+
+      const ownerUid = session.metadata?.userId || session.client_reference_id || '';
+      if (ownerUid !== uid) {
+        return res.status(403).json({ error: 'This checkout session belongs to another account.' });
+      }
+
+      if (session.payment_status !== 'paid') {
+        return res.status(400).json({
+          error: `Payment is not completed yet (status: ${session.payment_status || 'unpaid'}).`,
+        });
+      }
+
+      const itemId = session.metadata?.itemId || '';
+      const validated = validateCheckoutItemInput({ itemId });
+      if (!validated.ok) {
+        return res.status(400).json({ error: 'Purchased package metadata is invalid.' });
+      }
+
+      return res.json({
+        verified: true,
+        sessionId: session.id,
+        itemId: validated.item.id,
+        itemName: validated.item.name,
+        amountUsd:
+          typeof session.amount_total === 'number'
+            ? Math.round(session.amount_total) / 100
+            : validated.item.priceUsd,
+        creditsGranted: validated.item.creditsGranted,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to verify checkout session.';
+      return res.status(500).json({ error: message });
+    }
+  });
+
+  app.post('/api/billing/stripe-webhook', (req, res) => {
+    const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET?.trim() || '';
+    if (!webhookSecret || webhookSecret.startsWith('MY_')) {
+      return res.status(503).json({ error: 'Stripe webhook secret is not configured.' });
+    }
+
+    const sigHeader = req.headers['stripe-signature'];
+    const parsed = parseStripeSignatureHeader(typeof sigHeader === 'string' ? sigHeader : '');
+    const rawBody = (req as express.Request & { rawBody?: Buffer }).rawBody;
+
+    if (!parsed || !rawBody) {
+      return res.status(400).json({ error: 'Missing Stripe signature or raw request payload.' });
+    }
+
+    const timestampNum = Number(parsed.timestamp);
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    if (!Number.isFinite(timestampNum) || Math.abs(nowSeconds - timestampNum) > 300) {
+      return res.status(400).json({ error: 'Stripe webhook timestamp is outside tolerance.' });
+    }
+
+    const signedPayload = `${parsed.timestamp}.${rawBody.toString('utf8')}`;
+    const expectedSig = crypto
+      .createHmac('sha256', webhookSecret)
+      .update(signedPayload, 'utf8')
+      .digest('hex');
+
+    const expectedBuf = Buffer.from(expectedSig, 'hex');
+    const isMatch = parsed.signatures.some((candidate) => {
+      try {
+        const candidateBuf = Buffer.from(candidate, 'hex');
+        return (
+          candidateBuf.length === expectedBuf.length &&
+          crypto.timingSafeEqual(candidateBuf, expectedBuf)
+        );
+      } catch {
+        return false;
+      }
+    });
+
+    if (!isMatch) {
+      return res.status(401).json({ error: 'Invalid Stripe webhook signature.' });
+    }
+
+    return res.status(200).json({ received: true });
   });
 
   app.all('/api/*', (_req, res) => {

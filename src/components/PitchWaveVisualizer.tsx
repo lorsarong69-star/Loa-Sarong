@@ -1,5 +1,15 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import * as d3 from 'd3';
+import {
+  area,
+  axisBottom,
+  curveCatmullRom,
+  easeCubicOut,
+  line,
+  pointer,
+  scaleLinear,
+  scaleLog,
+  select,
+} from 'd3';
 import {
   PITCH_CURVE_MAX_HZ,
   PITCH_CURVE_MIN_HZ,
@@ -71,18 +81,17 @@ export function PitchWaveVisualizer({
     const innerLeft = MARGIN.left;
     const innerRight = chartWidth - MARGIN.right;
 
-    const xScale = d3
-      .scaleLog()
+    const xScale = scaleLog()
       .domain([PITCH_CURVE_MIN_HZ, PITCH_CURVE_MAX_HZ])
       .range([innerLeft, innerRight]);
 
-    const yScale = d3.scaleLinear().domain([0, 1.05]).range([innerBottom, innerTop]);
+    const yScale = scaleLinear().domain([0, 1.05]).range([innerBottom, innerTop]);
 
     const strokeColor =
       model.semitones < 0 ? '#0F2C59' : model.semitones > 0 ? '#C59648' : '#143B73';
     const fillTopOpacity = model.semitones > 0 ? 0.24 : 0.16;
 
-    const svg = d3.select(svgNode);
+    const svg = select(svgNode);
 
     // One-time SVG layer scaffolding so subsequent pitch updates animate smoothly via D3 transitions
     if (svg.select('g.pitch-root').empty()) {
@@ -131,8 +140,7 @@ export function PitchWaveVisualizer({
       .attr('stroke-dasharray', '2 2');
 
     // Bottom logarithmic frequency axis (Hz)
-    const xAxis = d3
-      .axisBottom<number>(xScale)
+    const xAxis = axisBottom<number>(xScale)
       .tickValues([...PITCH_CURVE_TICKS_HZ])
       .tickSize(0)
       .tickPadding(6)
@@ -151,24 +159,21 @@ export function PitchWaveVisualizer({
       .attr('font-family', 'ui-monospace, SFMono-Regular, Menlo, monospace');
 
     // Curve generators
-    const baselineLineGen = d3
-      .line<FrequencyCurvePoint>()
+    const baselineLineGen = line<FrequencyCurvePoint>()
       .x((d) => xScale(d.freqHz))
       .y((d) => yScale(d.baselineNorm))
-      .curve(d3.curveCatmullRom.alpha(0.5));
+      .curve(curveCatmullRom.alpha(0.5));
 
-    const shiftedLineGen = d3
-      .line<FrequencyCurvePoint>()
+    const shiftedLineGen = line<FrequencyCurvePoint>()
       .x((d) => xScale(d.freqHz))
       .y((d) => yScale(d.shiftedNorm))
-      .curve(d3.curveCatmullRom.alpha(0.5));
+      .curve(curveCatmullRom.alpha(0.5));
 
-    const shiftedAreaGen = d3
-      .area<FrequencyCurvePoint>()
+    const shiftedAreaGen = area<FrequencyCurvePoint>()
       .x((d) => xScale(d.freqHz))
       .y0(innerBottom)
       .y1((d) => yScale(d.shiftedNorm))
-      .curve(d3.curveCatmullRom.alpha(0.5));
+      .curve(curveCatmullRom.alpha(0.5));
 
     const baselinePathData = baselineLineGen(model.points) ?? '';
     const shiftedPathData = shiftedLineGen(model.points) ?? '';
@@ -193,7 +198,7 @@ export function PitchWaveVisualizer({
       .attr('fill', `url(#pitch-area-${gradientId})`)
       .transition()
       .duration(duration)
-      .ease(d3.easeCubicOut)
+      .ease(easeCubicOut)
       .attr('d', shiftedAreaData);
 
     svg
@@ -204,7 +209,7 @@ export function PitchWaveVisualizer({
       .attr('stroke-linejoin', 'round')
       .transition()
       .duration(duration)
-      .ease(d3.easeCubicOut)
+      .ease(easeCubicOut)
       .attr('stroke', strokeColor)
       .attr('d', shiftedPathData);
 
@@ -232,7 +237,7 @@ export function PitchWaveVisualizer({
       .interrupt()
       .transition()
       .duration(duration)
-      .ease(d3.easeCubicOut)
+      .ease(easeCubicOut)
       .attr('x1', (d) => d)
       .attr('x2', (d) => d);
 
@@ -251,7 +256,7 @@ export function PitchWaveVisualizer({
       .interrupt()
       .transition()
       .duration(duration)
-      .ease(d3.easeCubicOut)
+      .ease(easeCubicOut)
       .attr('x2', f0X)
       .attr('y2', f0Y);
 
@@ -281,7 +286,7 @@ export function PitchWaveVisualizer({
       .interrupt()
       .transition()
       .duration(duration)
-      .ease(d3.easeCubicOut)
+      .ease(easeCubicOut)
       .attr('cx', (d) => xScale(d.shiftedHz))
       .attr('cy', (d) => yScale(d.shiftedNorm));
 
@@ -298,7 +303,7 @@ export function PitchWaveVisualizer({
       .interrupt()
       .transition()
       .duration(duration)
-      .ease(d3.easeCubicOut)
+      .ease(easeCubicOut)
       .attr('cx', f0X)
       .attr('cy', f0Y);
 
@@ -319,7 +324,7 @@ export function PitchWaveVisualizer({
       .interrupt()
       .transition()
       .duration(duration)
-      .ease(d3.easeCubicOut)
+      .ease(easeCubicOut)
       .attr('x', f0X + labelOffset)
       .attr('y', Math.max(innerTop - 3, f0Y - 6));
 
@@ -349,7 +354,7 @@ export function PitchWaveVisualizer({
       .attr('width', Math.max(10, innerRight - innerLeft))
       .attr('height', Math.max(10, innerBottom - innerTop))
       .on('mousemove', (event: MouseEvent) => {
-        const [mx] = d3.pointer(event);
+        const [mx] = pointer(event);
         const clampedX = Math.max(innerLeft, Math.min(innerRight, mx));
         const targetHz = xScale.invert(clampedX);
         const nearest = findNearestFrequencyPoint(model.points, targetHz);

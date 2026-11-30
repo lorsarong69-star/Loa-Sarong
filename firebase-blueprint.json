@@ -748,6 +748,278 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "StudioBillingConfig": {
+      "title": "StudioBillingConfig",
+      "description": "Owner-configured Cambodia KHQR / ABA bank payout details displayed to customers at checkout.",
+      "type": "object",
+      "properties": {
+        "merchantName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Merchant display name shown on checkout."
+        },
+        "bankName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Bank or payment network name (e.g. ABA Bank / KHQR)."
+        },
+        "accountNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "ABA USD account number or KHQR account ID."
+        },
+        "khrAccountNumber": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Optional ABA KHR account number."
+        },
+        "accountHolder": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Account holder name."
+        },
+        "khqrImageUrl": {
+          "type": "string",
+          "maxLength": 220000,
+          "description": "Compressed base64 data URL or local /assets/ image path of the owner's ABA KHQR image."
+        },
+        "abaPayLink": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional HTTPS ABA Pay / PayWay link for mobile checkout."
+        },
+        "khrRate": {
+          "type": "number",
+          "description": "USD to KHR exchange rate (3500 to 5000)."
+        },
+        "khqrNote": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Checkout instructions for customers."
+        },
+        "supportContact": {
+          "type": "string",
+          "maxLength": 140,
+          "description": "Telegram, phone, or email support contact."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "merchantName",
+        "bankName",
+        "accountNumber",
+        "khrAccountNumber",
+        "accountHolder",
+        "khqrImageUrl",
+        "abaPayLink",
+        "khrRate",
+        "khqrNote",
+        "supportContact",
+        "updatedAt"
+      ]
+    },
+    "UserBillingAccount": {
+      "title": "UserBillingAccount",
+      "description": "User subscription tier, studio credit balance, and cumulative spend.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "planId": {
+          "type": "string",
+          "enum": ["free", "pro", "business"],
+          "maxLength": 16,
+          "description": "Active subscription tier."
+        },
+        "billingCycle": {
+          "type": "string",
+          "enum": ["monthly", "yearly"],
+          "maxLength": 16,
+          "description": "Active subscription billing interval."
+        },
+        "creditsBalance": {
+          "type": "number",
+          "description": "Current remaining studio credits (0 to 100000)."
+        },
+        "monthlyAllowance": {
+          "type": "number",
+          "description": "Monthly credit allowance for the user's tier."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "past_due", "canceled"],
+          "maxLength": 16,
+          "description": "Billing account status."
+        },
+        "totalSpentUsd": {
+          "type": "number",
+          "description": "Cumulative approved payments in USD."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "userId",
+        "planId",
+        "billingCycle",
+        "creditsBalance",
+        "monthlyAllowance",
+        "status",
+        "totalSpentUsd",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PaymentRequestRecord": {
+      "title": "PaymentRequestRecord",
+      "description": "Immutable customer order & payment verification record for Cambodia KHQR/Bank or Stripe Checkout.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique payment request identifier."
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Customer Firebase Auth UID."
+        },
+        "userEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Customer email address."
+        },
+        "userName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Customer display name."
+        },
+        "itemId": {
+          "type": "string",
+          "enum": [
+            "pro-monthly",
+            "pro-yearly",
+            "business-monthly",
+            "business-yearly",
+            "credits-50",
+            "credits-200",
+            "credits-600"
+          ],
+          "maxLength": 24,
+          "description": "Authoritative catalog package identifier."
+        },
+        "itemName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Human-readable package title."
+        },
+        "amountUsd": {
+          "type": "number",
+          "description": "Order amount in USD (1 to 10000)."
+        },
+        "creditsGranted": {
+          "type": "number",
+          "description": "Credits granted upon approval (1 to 10000)."
+        },
+        "targetPlanId": {
+          "type": "string",
+          "enum": ["free", "pro", "business"],
+          "maxLength": 16,
+          "description": "Target subscription tier granted if subscription item."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["stripe", "khqr-aba", "wing", "acleda"],
+          "maxLength": 16,
+          "description": "Payment channel used."
+        },
+        "transactionRef": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 80,
+          "description": "Bank transfer reference ID or Stripe Checkout session ID."
+        },
+        "payerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Sender name shown on bank transfer receipt."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional customer note."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "declined"],
+          "maxLength": 16,
+          "description": "Order approval status."
+        },
+        "reviewedBy": {
+          "type": "string",
+          "maxLength": 254,
+          "description": "Owner admin email who reviewed the order."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "userEmail",
+        "userName",
+        "itemId",
+        "itemName",
+        "amountUsd",
+        "creditsGranted",
+        "targetPlanId",
+        "paymentMethod",
+        "transactionRef",
+        "payerName",
+        "note",
+        "status",
+        "reviewedBy",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -774,6 +1046,18 @@
     "/users/{userId}/songs/{songId}": {
       "schema": { "$ref": "#/entities/SongRecord" },
       "description": "User's original Khmer, English, and bilingual song compositions and metadata."
+    },
+    "/users/{userId}/billing/{docId}": {
+      "schema": { "$ref": "#/entities/UserBillingAccount" },
+      "description": "User's subscription plan and studio credits ledger (docId = account)."
+    },
+    "/studioConfig/{configId}": {
+      "schema": { "$ref": "#/entities/StudioBillingConfig" },
+      "description": "Owner-managed checkout and Cambodia KHQR/ABA merchant payout details (configId = billing)."
+    },
+    "/paymentRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/PaymentRequestRecord" },
+      "description": "Customer subscription and credit pack payment requests with owner-only approval workflow."
     }
   }
 }

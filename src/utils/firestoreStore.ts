@@ -47,6 +47,16 @@ import type {
   SongMoodId,
   SongVocalMode,
 } from '../types/song';
+import type {
+  BillingCycle,
+  CheckoutItemId,
+  PaymentMethodId,
+  PaymentRequestRecord,
+  PaymentRequestStatus,
+  PlanId,
+  StudioBillingConfig,
+  UserBillingAccount,
+} from '../types/billing';
 import { clampAudioSettings } from './audioUtils';
 import { prepareProjectForFirestoreSync } from './bookUtils';
 import { normalizeMeetingReportPayload } from './meetingUtils';
@@ -54,6 +64,16 @@ import {
   clampSongBpm,
   parseLyricsToSections,
 } from './songUtils';
+import {
+  DEFAULT_STUDIO_BILLING_CONFIG,
+  FREE_STARTER_CREDITS,
+  applyApprovedPurchaseToAccount,
+  clampKhrRate,
+  createDefaultBillingAccount,
+  getCatalogItemById,
+  isValidKhqrDataUrl,
+  sanitizeAbaPayLink,
+} from './billingUtils';
 import { OperationType, handleFirestoreError } from './firestoreErrors';
 
 // Verbatim limits & enums synchronized with firebase-blueprint.json & firestore.rules
@@ -109,7 +129,8 @@ export async function upsertFirestoreUserProfile(
   const clamped = clampAudioSettings(defaults.defaultSpeed, defaults.defaultPitchSemitones);
   const safeEmail = (user.email || `${uid}@users.samleng.app`).slice(0, 254);
   const safeDisplayName = (user.displayName || '').slice(0, 120);
-  const safePhotoUrl = (user.photoURL || '').slice(0, 500);
+  const safePhotoUrl =
+    user.photoURL && user.photoURL.startsWith('https://') ? user.photoURL.slice(0, 500) : '';
   const safeVoiceId = sanitizeId(defaults.defaultVoiceId || 'sophea-news', 'sophea-news').slice(
     0,
     64,
@@ -149,12 +170,18 @@ export async function upsertFirestoreUserProfile(
     }
 
     const existing = snap.data();
-    await updateDoc(userRef, {
-      email: safeEmail,
-      displayName: safeDisplayName,
-      photoUrl: safePhotoUrl,
-      updatedAt: serverTimestamp(),
-    });
+    if (
+      existing.email !== safeEmail ||
+      existing.displayName !== safeDisplayName ||
+      existing.photoUrl !== safePhotoUrl
+    ) {
+      await updateDoc(userRef, {
+        email: safeEmail,
+        displayName: safeDisplayName,
+        photoUrl: safePhotoUrl,
+        updatedAt: serverTimestamp(),
+      });
+    }
 
     const restoredClamped = clampAudioSettings(
       Number(existing.defaultSpeed ?? defaults.defaultSpeed),
@@ -732,7 +759,7 @@ export function subscribeToFirestoreSongs(
               : 'romantic',
             keySignature: typeof d.keySignature === 'string' ? d.keySignature : 'C major',
             bpm: clampSongBpm(Number(d.bpm ?? 100), 100),
-            timeSignature: d.timeSignature === '3/4' ? '3/4' : '4/4',
+            timeSignature: (d.timeSignature === '3/4' ? '3/4' : '4/4') as '3/4' | '4/4',
             chords,
             melodyMidi: Array.isArray(d.melodyMidi)
               ? d.melodyMidi.map((n) => Math.round(Number(n))).filter(Number.isFinite).slice(0, 32)
@@ -839,5 +866,424 @@ export async function deleteFirestoreSong(uid: string, songId: string): Promise<
     await deleteDoc(doc(db, 'users', safeUid, 'songs', safeSongId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, docPath);
+  }
+}
+
+const VALID_PLAN_IDS: PlanId[] = ['free', 'pro', 'business'];
+const VALID_BILLING_CYCLES: BillingCycle[] = ['monthly', 'yearly'];
+const VALID_PAYMENT_METHODS: PaymentMethodId[] = ['stripe', 'khqr-aba', 'wing', 'acleda'];
+const VALID_PAYMENT_STATUSES: PaymentRequestStatus[] = ['pending', 'approved', 'declined'];
+
+function parseUserBillingDoc(
+  safeUid: string,
+  d: Record<string, unknown>,
+): UserBillingAccount {
+  return {
+    userId: typeof d.userId === 'string' ? d.userId : safeUid,
+    planId: VALID_PLAN_IDS.includes(d.planId as PlanId) ? (d.planId as PlanId) : 'free',
+    billingCycle: VALID_BILLING_CYCLES.includes(d.billingCycle as BillingCycle)
+      ? (d.billingCycle as BillingCycle)
+      : 'monthly',
+    creditsBalance: Number.isFinite(Number(d.creditsBalance))
+      ? Math.max(0, Math.min(100000, Math.round(Number(d.creditsBalance))))
+      : FREE_STARTER_CREDITS,
+    monthlyAllowance: Number.isFinite(Number(d.monthlyAllowance))
+      ? Math.max(0, Math.min(10000, Math.round(Number(d.monthlyAllowance))))
+      : FREE_STARTER_CREDITS,
+    status:
+      d.status === 'past_due' || d.status === 'canceled' ? d.status : 'active',
+    totalSpentUsd: Number.isFinite(Number(d.totalSpentUsd))
+      ? Math.max(0, Math.min(1000000, Number(d.totalSpentUsd)))
+      : 0,
+    createdAt: toIsoTimestamp(d.createdAt),
+    updatedAt: toIsoTimestamp(d.updatedAt),
+  };
+}
+
+export async function ensureUserBillingAccount(uid: string): Promise<UserBillingAccount> {
+  const safeUid = sanitizeId(uid, 'user');
+  const docPath = `users/${safeUid}/billing/account`;
+  const docRef = doc(db, 'users', safeUid, 'billing', 'account');
+
+  try {
+    const snap = await getDoc(docRef);
+    if (snap.exists()) {
+      return parseUserBillingDoc(safeUid, snap.data() as Record<string, unknown>);
+    }
+    await setDoc(docRef, {
+      userId: safeUid,
+      planId: 'free',
+      billingCycle: 'monthly',
+      creditsBalance: FREE_STARTER_CREDITS,
+      monthlyAllowance: FREE_STARTER_CREDITS,
+      status: 'active',
+      totalSpentUsd: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return createDefaultBillingAccount(safeUid);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
+export function subscribeToUserBillingAccount(
+  uid: string,
+  onAccount: (account: UserBillingAccount) => void,
+  onError?: (error: unknown) => void,
+): Unsubscribe {
+  const safeUid = sanitizeId(uid, 'user');
+  const docPath = `users/${safeUid}/billing/account`;
+  const docRef = doc(db, 'users', safeUid, 'billing', 'account');
+
+  return onSnapshot(
+    docRef,
+    (snap) => {
+      if (!snap.exists()) {
+        onAccount(createDefaultBillingAccount(safeUid));
+        return;
+      }
+      onAccount(parseUserBillingDoc(safeUid, snap.data() as Record<string, unknown>));
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, docPath);
+      } catch (wrapped) {
+        onError?.(wrapped);
+      }
+    },
+  );
+}
+
+export async function consumeUserBillingCredits(uid: string, amount: number): Promise<void> {
+  const safeUid = sanitizeId(uid, 'user');
+  const safeAmount = Math.max(1, Math.round(amount));
+  const docPath = `users/${safeUid}/billing/account`;
+  const docRef = doc(db, 'users', safeUid, 'billing', 'account');
+
+  try {
+    const snap = await getDoc(docRef);
+    if (!snap.exists()) return;
+    const current = parseUserBillingDoc(safeUid, snap.data() as Record<string, unknown>);
+    const nextBalance = Math.max(0, current.creditsBalance - safeAmount);
+    if (nextBalance >= current.creditsBalance) return;
+    await updateDoc(docRef, {
+      creditsBalance: nextBalance,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, docPath);
+  }
+}
+
+export function subscribeToStudioBillingConfig(
+  onConfig: (config: StudioBillingConfig) => void,
+  onError?: (error: unknown) => void,
+): Unsubscribe {
+  const docPath = 'studioConfig/billing';
+  const docRef = doc(db, 'studioConfig', 'billing');
+
+  return onSnapshot(
+    docRef,
+    (snap) => {
+      if (!snap.exists()) {
+        onConfig(DEFAULT_STUDIO_BILLING_CONFIG);
+        return;
+      }
+      const d = snap.data();
+      const rawAccount = typeof d.accountNumber === 'string' ? d.accountNumber.trim() : '';
+      const isLegacyPlaceholderAccount =
+        !rawAccount || rawAccount.toLowerCase().includes('set your aba');
+      const rawHolder = typeof d.accountHolder === 'string' ? d.accountHolder.trim() : '';
+      const isLegacyPlaceholderHolder =
+        !rawHolder || rawHolder.toLowerCase() === 'samleng studio owner';
+      const rawSupport = typeof d.supportContact === 'string' ? d.supportContact.trim() : '';
+      const isLegacyPlaceholderSupport =
+        !rawSupport || rawSupport.toLowerCase().includes('configured by owner');
+
+      onConfig({
+        merchantName:
+          typeof d.merchantName === 'string' && d.merchantName.trim()
+            ? d.merchantName
+            : DEFAULT_STUDIO_BILLING_CONFIG.merchantName,
+        bankName:
+          typeof d.bankName === 'string' && d.bankName.trim()
+            ? d.bankName
+            : DEFAULT_STUDIO_BILLING_CONFIG.bankName,
+        accountNumber: isLegacyPlaceholderAccount
+          ? DEFAULT_STUDIO_BILLING_CONFIG.accountNumber
+          : rawAccount,
+        khrAccountNumber:
+          typeof d.khrAccountNumber === 'string'
+            ? d.khrAccountNumber
+            : DEFAULT_STUDIO_BILLING_CONFIG.khrAccountNumber,
+        accountHolder: isLegacyPlaceholderHolder
+          ? DEFAULT_STUDIO_BILLING_CONFIG.accountHolder
+          : rawHolder,
+        khqrImageUrl:
+          typeof d.khqrImageUrl === 'string' && d.khqrImageUrl && isValidKhqrDataUrl(d.khqrImageUrl)
+            ? d.khqrImageUrl
+            : isLegacyPlaceholderAccount
+              ? DEFAULT_STUDIO_BILLING_CONFIG.khqrImageUrl
+              : '',
+        abaPayLink:
+          typeof d.abaPayLink === 'string' ? sanitizeAbaPayLink(d.abaPayLink) : '',
+        khrRate: clampKhrRate(d.khrRate),
+        khqrNote:
+          typeof d.khqrNote === 'string' && d.khqrNote.trim()
+            ? d.khqrNote
+            : DEFAULT_STUDIO_BILLING_CONFIG.khqrNote,
+        supportContact: isLegacyPlaceholderSupport
+          ? DEFAULT_STUDIO_BILLING_CONFIG.supportContact
+          : rawSupport,
+        updatedAt: toIsoTimestamp(d.updatedAt),
+      });
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, docPath);
+      } catch (wrapped) {
+        onError?.(wrapped);
+      }
+    },
+  );
+}
+
+export async function saveStudioBillingConfig(
+  config: Omit<StudioBillingConfig, 'updatedAt'>,
+): Promise<void> {
+  const docPath = 'studioConfig/billing';
+  const docRef = doc(db, 'studioConfig', 'billing');
+  const safeKhqrImage = isValidKhqrDataUrl(config.khqrImageUrl) ? config.khqrImageUrl : '';
+  const payload = {
+    merchantName: (config.merchantName.trim() || DEFAULT_STUDIO_BILLING_CONFIG.merchantName).slice(
+      0,
+      100,
+    ),
+    bankName: (config.bankName.trim() || DEFAULT_STUDIO_BILLING_CONFIG.bankName).slice(0, 80),
+    accountNumber: (
+      config.accountNumber.trim() || DEFAULT_STUDIO_BILLING_CONFIG.accountNumber
+    ).slice(0, 80),
+    khrAccountNumber: (config.khrAccountNumber || '').trim().slice(0, 80),
+    accountHolder: (
+      config.accountHolder.trim() || DEFAULT_STUDIO_BILLING_CONFIG.accountHolder
+    ).slice(0, 100),
+    khqrImageUrl: safeKhqrImage,
+    abaPayLink: sanitizeAbaPayLink(config.abaPayLink),
+    khrRate: clampKhrRate(config.khrRate),
+    khqrNote: (config.khqrNote || '').trim().slice(0, 400),
+    supportContact: (config.supportContact || '').trim().slice(0, 140),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const existing = await getDoc(docRef);
+    if (existing.exists()) {
+      await updateDoc(docRef, payload);
+    } else {
+      await setDoc(docRef, payload);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
+function parsePaymentRequestDoc(
+  docId: string,
+  d: Record<string, unknown>,
+): PaymentRequestRecord {
+  const itemId = (typeof d.itemId === 'string' ? d.itemId : 'pro-monthly') as CheckoutItemId;
+  return {
+    id: typeof d.id === 'string' ? d.id : docId,
+    userId: typeof d.userId === 'string' ? d.userId : '',
+    userEmail: typeof d.userEmail === 'string' ? d.userEmail : '',
+    userName: typeof d.userName === 'string' ? d.userName : '',
+    itemId,
+    itemName: typeof d.itemName === 'string' ? d.itemName : 'Studio Package',
+    amountUsd: Number.isFinite(Number(d.amountUsd)) ? Number(d.amountUsd) : 0,
+    creditsGranted: Number.isFinite(Number(d.creditsGranted)) ? Number(d.creditsGranted) : 0,
+    targetPlanId: VALID_PLAN_IDS.includes(d.targetPlanId as PlanId)
+      ? (d.targetPlanId as PlanId)
+      : 'free',
+    paymentMethod: VALID_PAYMENT_METHODS.includes(d.paymentMethod as PaymentMethodId)
+      ? (d.paymentMethod as PaymentMethodId)
+      : 'khqr-aba',
+    transactionRef: typeof d.transactionRef === 'string' ? d.transactionRef : '',
+    payerName: typeof d.payerName === 'string' ? d.payerName : '',
+    note: typeof d.note === 'string' ? d.note : '',
+    status: VALID_PAYMENT_STATUSES.includes(d.status as PaymentRequestStatus)
+      ? (d.status as PaymentRequestStatus)
+      : 'pending',
+    reviewedBy: typeof d.reviewedBy === 'string' ? d.reviewedBy : '',
+    createdAt: toIsoTimestamp(d.createdAt),
+    updatedAt: toIsoTimestamp(d.updatedAt),
+  };
+}
+
+export async function createPaymentRequest(params: {
+  id?: string;
+  userId: string;
+  userEmail: string;
+  userName: string;
+  itemId: CheckoutItemId;
+  paymentMethod: PaymentMethodId;
+  transactionRef: string;
+  payerName: string;
+  note?: string;
+}): Promise<string> {
+  const safeUid = sanitizeId(params.userId, 'user');
+  const safeId = sanitizeId(
+    params.id || `pay-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    'pay',
+  );
+  const item = getCatalogItemById(params.itemId);
+  if (!item) {
+    throw new Error('Selected package is invalid.');
+  }
+
+  const docPath = `paymentRequests/${safeId}`;
+  const docRef = doc(db, 'paymentRequests', safeId);
+
+  try {
+    await setDoc(docRef, {
+      id: safeId,
+      userId: safeUid,
+      userEmail: (params.userEmail.trim() || `${safeUid}@users.samleng.app`).slice(0, 254),
+      userName: (params.userName || '').trim().slice(0, 120),
+      itemId: item.id,
+      itemName: item.name.slice(0, 80),
+      amountUsd: item.priceUsd,
+      creditsGranted: item.creditsGranted,
+      targetPlanId: item.planId ?? 'free',
+      paymentMethod: VALID_PAYMENT_METHODS.includes(params.paymentMethod)
+        ? params.paymentMethod
+        : 'khqr-aba',
+      transactionRef: params.transactionRef.trim().slice(0, 80),
+      payerName: params.payerName.trim().slice(0, 100),
+      note: (params.note || '').trim().slice(0, 300),
+      status: 'pending',
+      reviewedBy: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return safeId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, docPath);
+  }
+}
+
+export function subscribeToUserPaymentRequests(
+  uid: string,
+  onRequests: (requests: PaymentRequestRecord[]) => void,
+  onError?: (error: unknown) => void,
+): Unsubscribe {
+  const safeUid = sanitizeId(uid, 'user');
+  const colPath = 'paymentRequests';
+  const reqQuery = query(
+    collection(db, 'paymentRequests'),
+    where('userId', '==', safeUid),
+    limit(50),
+  );
+
+  return onSnapshot(
+    reqQuery,
+    (snapshot) => {
+      const records = snapshot.docs
+        .map((docSnap) =>
+          parsePaymentRequestDoc(docSnap.id, docSnap.data() as Record<string, unknown>),
+        )
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      onRequests(records);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, colPath);
+      } catch (wrapped) {
+        onError?.(wrapped);
+      }
+    },
+  );
+}
+
+export function subscribeToAllPaymentRequests(
+  onRequests: (requests: PaymentRequestRecord[]) => void,
+  onError?: (error: unknown) => void,
+): Unsubscribe {
+  const colPath = 'paymentRequests';
+  const reqQuery = query(collection(db, 'paymentRequests'), limit(100));
+
+  return onSnapshot(
+    reqQuery,
+    (snapshot) => {
+      const records = snapshot.docs
+        .map((docSnap) =>
+          parsePaymentRequestDoc(docSnap.id, docSnap.data() as Record<string, unknown>),
+        )
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      onRequests(records);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, colPath);
+      } catch (wrapped) {
+        onError?.(wrapped);
+      }
+    },
+  );
+}
+
+export async function reviewPaymentRequest(
+  request: PaymentRequestRecord,
+  decision: 'approved' | 'declined',
+  reviewerEmail: string,
+): Promise<void> {
+  const safeRequestId = sanitizeId(request.id, 'pay');
+  const reqPath = `paymentRequests/${safeRequestId}`;
+  const reqRef = doc(db, 'paymentRequests', safeRequestId);
+
+  try {
+    await updateDoc(reqRef, {
+      status: decision,
+      reviewedBy: reviewerEmail.trim().slice(0, 254),
+      updatedAt: serverTimestamp(),
+    });
+
+    if (decision === 'approved') {
+      const item = getCatalogItemById(request.itemId);
+      if (!item) return;
+      const safeTargetUid = sanitizeId(request.userId, 'user');
+      const accountRef = doc(db, 'users', safeTargetUid, 'billing', 'account');
+      const snap = await getDoc(accountRef);
+      const currentAccount = snap.exists()
+        ? parseUserBillingDoc(safeTargetUid, snap.data() as Record<string, unknown>)
+        : createDefaultBillingAccount(safeTargetUid);
+      const upgraded = applyApprovedPurchaseToAccount(currentAccount, item);
+
+      if (snap.exists()) {
+        await updateDoc(accountRef, {
+          planId: upgraded.planId,
+          billingCycle: upgraded.billingCycle,
+          creditsBalance: upgraded.creditsBalance,
+          monthlyAllowance: upgraded.monthlyAllowance,
+          status: upgraded.status,
+          totalSpentUsd: upgraded.totalSpentUsd,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(accountRef, {
+          userId: safeTargetUid,
+          planId: upgraded.planId,
+          billingCycle: upgraded.billingCycle,
+          creditsBalance: upgraded.creditsBalance,
+          monthlyAllowance: upgraded.monthlyAllowance,
+          status: upgraded.status,
+          totalSpentUsd: upgraded.totalSpentUsd,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, reqPath);
   }
 }

@@ -118,9 +118,11 @@ export interface SynthesizeResponsePayload {
 export type WorkspaceTab =
   | 'audiobook'
   | 'studio'
+  | 'song'
   | 'meeting'
   | 'voices'
   | 'library'
+  | 'billing'
   | 'formats'
   | 'books'
   | 'animation';

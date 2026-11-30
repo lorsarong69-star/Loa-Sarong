@@ -24,3 +24,7 @@
 12. **Invalid Video Aspect Ratio Injection**: Creating `/users/alice/videos/vid-1` with `aspectRatio: "4:3"` or `prompt.length === 1001`.
 13. **SongRecord Oversized Lyrics / Array Poisoning**: Creating `/users/alice/songs/song-1` with `lyricsText.length > 3500`, `chords.size() > 16`, `bpm = 300`, or injecting a shadow field (`isFeatured: true`).
 14. **Cross-User Song Access**: Authenticated user `bob` reading, listing, or deleting `/users/alice/songs/song-1`.
+15. **Self-Upgrade Billing Forgery**: Regular user `alice` creating `/users/alice/billing/account` with `planId: 'business'` or `creditsBalance: 9999`, or updating `creditsBalance` upward (`incoming().creditsBalance >= existing().creditsBalance`).
+16. **Unverified Owner Admin Spoofing**: An unverified account (`email_verified == false`) attempting to write `/studioConfig/billing`, approve `/paymentRequests/{id}`, or grant credits.
+17. **PaymentRequest Tampering or Re-Opening**: Regular user attempting to create a payment request with `status: 'approved'`, update any payment request, delete an audit record, or admin attempting to re-open an already approved/declined order.
+18. **Non-Owner Payout Config Hijack**: Regular user attempting to overwrite `/studioConfig/billing` with their own bank account number.

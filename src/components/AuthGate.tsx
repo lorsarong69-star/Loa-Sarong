@@ -9,6 +9,7 @@ import {
   LogOut,
   Mail,
   Mic,
+  Music2,
   RefreshCw,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
@@ -17,16 +18,11 @@ import { GoogleSignInButton } from './GoogleSignInButton';
 import {
   AlertBanner,
   IconBadge,
-  SegmentedTabs,
   StudioButton,
   StudioWaveMotif,
   SurfaceCard,
 } from './ui/StudioUI';
-import {
-  validateEmailAddress,
-  validateSignInForm,
-  validateSignUpForm,
-} from '../utils/authValidation';
+import { validateEmailAddress, validateSignInForm } from '../utils/authValidation';
 
 interface AuthGateProps {
   user: User | null;
@@ -36,30 +32,34 @@ interface AuthGateProps {
   onClearError: () => void;
   onSignInWithGoogle: () => Promise<void>;
   onSignInWithEmail: (email: string, password: string) => Promise<boolean>;
-  onSignUpWithEmail: (displayName: string, email: string, password: string) => Promise<boolean>;
   onSendPasswordReset: (email: string) => Promise<boolean>;
   onResendVerification: () => Promise<boolean>;
   onRefreshSession: () => Promise<boolean>;
   onSignOut: () => Promise<void>;
 }
 
-type AuthScreenMode = 'signin' | 'signup' | 'reset';
+type AuthScreenMode = 'signin' | 'reset';
 
 const STUDIO_HIGHLIGHTS = [
   {
     icon: BookAudio,
-    title: 'Audiobooks & Two-Host Podcasts',
-    description: 'Convert books and scripts into expressive Khmer and English audio.',
+    title: 'Audiobooks & Podcasts',
+    description: 'Turn PDF, EPUB, DOCX books & scripts into chaptered audiobooks and two-host shows.',
   },
   {
     icon: Mic,
-    title: 'Studio Voice Direction',
-    description: 'Shape vocal pace, pitch, and delivery style across curated voices.',
+    title: 'Khmer & English Voice Studio',
+    description: 'Direct studio narration and dialogue with pace, pitch, and multi-format export.',
+  },
+  {
+    icon: Music2,
+    title: 'Song Studio',
+    description: 'Compose original Khmer & English lyrics with singing vocals and studio backing tracks.',
   },
   {
     icon: ClipboardList,
-    title: 'Meeting Notes to Reports',
-    description: 'Record discussions and organize summaries, decisions, and tasks.',
+    title: 'Meeting Reports',
+    description: 'Transcribe recordings into clear executive summaries, decisions, and action items.',
   },
 ];
 
@@ -74,17 +74,14 @@ export function AuthGate({
   onClearError,
   onSignInWithGoogle,
   onSignInWithEmail,
-  onSignUpWithEmail,
   onSendPasswordReset,
   onResendVerification,
   onRefreshSession,
   onSignOut,
 }: AuthGateProps) {
   const [mode, setMode] = useState<AuthScreenMode>('signin');
-  const [displayName, setDisplayName] = useState<string>('');
   const [email, setEmail] = useState<string>('');
   const [password, setPassword] = useState<string>('');
-  const [confirmPassword, setConfirmPassword] = useState<string>('');
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -121,16 +118,6 @@ export function AuthGate({
         return;
       }
       await onSignInWithEmail(email, password);
-      return;
-    }
-
-    if (mode === 'signup') {
-      const err = validateSignUpForm({ displayName, email, password, confirmPassword });
-      if (err) {
-        setLocalError(err);
-        return;
-      }
-      await onSignUpWithEmail(displayName, email, password);
       return;
     }
 
@@ -291,7 +278,7 @@ export function AuthGate({
                     Samleng Studio
                   </div>
                   <div className="text-xs text-navy-200">
-                    Khmer &amp; English Audio Suite
+                    Khmer &amp; English Audio &amp; Music Suite
                   </div>
                 </div>
               </div>
@@ -299,7 +286,7 @@ export function AuthGate({
             </div>
 
             {!heroImgFailed && (
-              <div className="h-36 sm:h-48 lg:h-auto lg:aspect-[4/3] w-full rounded-2xl overflow-hidden border border-white/15 bg-navy-950 shadow-sm">
+              <div className="h-36 sm:h-48 lg:h-auto lg:aspect-[16/10] w-full rounded-2xl overflow-hidden border border-white/15 bg-navy-950 shadow-sm">
                 <img
                   src={authStudioVisual}
                   alt="Samleng Studio microphone, golden soundwave, headphones, and open storybook illustration"
@@ -312,25 +299,25 @@ export function AuthGate({
 
             <div className="space-y-1.5 lg:space-y-2">
               <h1 className="text-lg sm:text-2xl font-bold tracking-tight text-white leading-snug">
-                Bring stories, voices, and meetings to life.
+                Bring voices, songs, stories, and meetings to life.
               </h1>
               <p className="text-xs sm:text-sm text-navy-100/90 leading-relaxed">
-                Your all-in-one studio for chaptered audiobooks, two-host podcasts, natural Khmer
-                narration, and organized meeting reports.
+                Your all-in-one Khmer &amp; English studio for whole-book audiobooks, two-host
+                podcasts, original songs, expressive voiceovers, and organized meeting reports.
               </p>
             </div>
           </div>
 
-          <ul className="hidden lg:grid grid-cols-1 gap-3 pt-4 border-t border-white/10">
+          <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5 lg:gap-3 pt-4 border-t border-white/10">
             {STUDIO_HIGHLIGHTS.map((item) => {
               const Icon = item.icon;
               return (
-                <li key={item.title} className="flex items-start gap-3">
+                <li key={item.title} className="flex items-start gap-2.5 lg:gap-3">
                   <span
                     aria-hidden="true"
-                    className="w-8 h-8 rounded-lg bg-gold-500/15 border border-gold-400/25 text-gold-400 inline-flex items-center justify-center shrink-0 mt-0.5"
+                    className="w-7 h-7 lg:w-8 lg:h-8 rounded-lg bg-gold-500/15 border border-gold-400/25 text-gold-400 inline-flex items-center justify-center shrink-0 mt-0.5"
                   >
-                    <Icon className="w-4 h-4" />
+                    <Icon className="w-3.5 h-3.5 lg:w-4 lg:h-4" />
                   </span>
                   <div className="min-w-0">
                     <div className="text-xs font-semibold text-white">{item.title}</div>
@@ -365,28 +352,11 @@ export function AuthGate({
                 </p>
               </div>
             ) : (
-              <div className="mb-6 space-y-5">
-                <SegmentedTabs
-                  ariaLabel="Account authentication mode"
-                  fullWidth
-                  value={mode}
-                  onChange={(next) => switchMode(next)}
-                  items={[
-                    { id: 'signin', label: 'Sign In' },
-                    { id: 'signup', label: 'Sign Up' },
-                  ]}
-                />
-
-                <div>
-                  <h2 className="text-xl font-bold tracking-tight text-navy-950">
-                    {mode === 'signin' ? 'Welcome back' : 'Create your account'}
-                  </h2>
-                  <p className="text-xs sm:text-sm text-slate-600 mt-1">
-                    {mode === 'signin'
-                      ? 'Sign in with your email and password or Google account.'
-                      : 'Register once to sync your recordings, scripts, and meeting reports.'}
-                  </p>
-                </div>
+              <div className="mb-6">
+                <h2 className="text-xl font-bold tracking-tight text-navy-950">Welcome back</h2>
+                <p className="text-xs sm:text-sm text-slate-600 mt-1">
+                  Sign in with your email and password or Google account.
+                </p>
               </div>
             )}
 
@@ -395,21 +365,6 @@ export function AuthGate({
               {notice && <AlertBanner tone="success" message={notice} />}
 
               <form onSubmit={(e) => void handleSubmit(e)} noValidate className="space-y-3.5">
-                {mode === 'signup' && (
-                  <label className="block space-y-1.5">
-                    <span className="text-xs font-semibold text-slate-700">Full Name</span>
-                    <input
-                      type="text"
-                      autoComplete="name"
-                      required
-                      value={displayName}
-                      onChange={(e) => setDisplayName(e.target.value)}
-                      placeholder="e.g. Sokha Chan"
-                      className={INPUT_CLASS}
-                    />
-                  </label>
-                )}
-
                 <label className="block space-y-1.5">
                   <span className="text-xs font-semibold text-slate-700">Email Address</span>
                   <input
@@ -429,29 +384,23 @@ export function AuthGate({
                       <label htmlFor="auth-password" className="text-xs font-semibold text-slate-700">
                         Password
                       </label>
-                      {mode === 'signin' && (
-                        <button
-                          type="button"
-                          onClick={() => switchMode('reset')}
-                          className="text-xs font-semibold text-navy-700 hover:text-gold-700 transition-colors"
-                        >
-                          Forgot password?
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => switchMode('reset')}
+                        className="text-xs font-semibold text-navy-700 hover:text-gold-700 transition-colors"
+                      >
+                        Forgot password?
+                      </button>
                     </div>
                     <div className="relative">
                       <input
                         id="auth-password"
                         type={showPassword ? 'text' : 'password'}
-                        autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                        autoComplete="current-password"
                         required
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        placeholder={
-                          mode === 'signup'
-                            ? 'At least 8 characters with letters & numbers'
-                            : 'Enter your password'
-                        }
+                        placeholder="Enter your password"
                         className={`${INPUT_CLASS} pr-10`}
                       />
                       <button
@@ -470,21 +419,6 @@ export function AuthGate({
                   </div>
                 )}
 
-                {mode === 'signup' && (
-                  <label className="block space-y-1.5">
-                    <span className="text-xs font-semibold text-slate-700">Confirm Password</span>
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      autoComplete="new-password"
-                      required
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder="Re-enter your password"
-                      className={INPUT_CLASS}
-                    />
-                  </label>
-                )}
-
                 <div className="pt-1">
                   <StudioButton
                     type="submit"
@@ -499,11 +433,7 @@ export function AuthGate({
                         ? signingIn
                           ? 'Signing in...'
                           : 'Sign In'
-                        : mode === 'signup'
-                          ? signingIn
-                            ? 'Creating account...'
-                            : 'Create Account'
-                          : 'Send Reset Link'}
+                        : 'Send Reset Link'}
                     </span>
                   </StudioButton>
                 </div>

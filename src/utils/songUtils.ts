@@ -136,12 +136,12 @@ export const SONG_STARTER_IDEAS: SongStarterIdea[] = [
     idea: 'បទមនោសញ្ចេតនាអំពីការដើរលេងមាត់ទន្លេមេគង្គពេលល្ងាចនៅភ្នំពេញ មើលថ្ងៃលិចពណ៌មាស និងសន្យាថានឹងនៅក្បែរគ្នាជារៀងរហូត។',
   },
   {
-    id: 'phnom-penh-bilingual',
-    label: 'Golden Lights of Phnom Penh (ខ្មែរ + EN)',
-    language: 'bilingual',
+    id: 'phnom-penh-modern-pop',
+    label: 'Golden Lights of Phnom Penh (English)',
+    language: 'english',
     genre: 'modern-pop',
     mood: 'uplifting',
-    idea: 'An uplifting bilingual Khmer and English pop song about chasing big dreams in Phnom Penh from sunrise coffee stalls to glowing riverside nights.',
+    idea: 'An uplifting English pop song about chasing big dreams in Phnom Penh from sunrise coffee stalls to glowing riverside nights.',
   },
   {
     id: 'english-acoustic-home',
@@ -154,10 +154,10 @@ export const SONG_STARTER_IDEAS: SongStarterIdea[] = [
   {
     id: 'khmer-kids-stars',
     label: 'ផ្កាយតូចលើមេឃ · Little Stars (Kids)',
-    language: 'bilingual',
+    language: 'khmer',
     genre: 'kids-singalong',
     mood: 'joyful',
-    idea: 'A cheerful children’s sing-along in Khmer and English about counting shining stars, friendly fireflies, and dreaming big before bedtime.',
+    idea: 'ចម្រៀងកុមារដ៏រីករាយអំពីការរាប់ផ្កាយភ្លឺចែងចាំងលើមេឃ ស្វាគមន៍អំពិលអំពែក និងសុបិនល្អមុនពេលចូលគេង។',
   },
 ];
 

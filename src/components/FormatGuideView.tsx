@@ -3,8 +3,8 @@ import {
   BookAudio,
   BookMarked,
   CheckCircle2,
-  ClipboardList,
   Mic,
+  Music,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
@@ -43,10 +43,10 @@ export function FormatGuideView({ onGoToStudio }: FormatGuideViewProps) {
       tone: 'gold' as const,
     },
     {
-      title: 'Meeting Recorder to Reports',
+      title: 'Original Song Studio',
       description:
-        'Record discussions directly in your browser or upload meeting audio to produce clean transcripts and organized reports featuring executive summaries, decisions, and action items.',
-      icon: ClipboardList,
+        'Compose Khmer or English lyrics, chord progressions, and arrangements—then render studio vocal or instrumental tracks ready for mastering and export.',
+      icon: Music,
       tone: 'teal' as const,
     },
     {
@@ -82,7 +82,7 @@ export function FormatGuideView({ onGoToStudio }: FormatGuideViewProps) {
     },
     {
       label: 'Simple, All-in-One Workflow',
-      detail: 'Move effortlessly from writing or recording to finished audio and structured reports.',
+      detail: 'Move effortlessly from scripts and books to mastered audiobooks, voices, and songs.',
     },
   ];
 
@@ -120,9 +120,8 @@ export function FormatGuideView({ onGoToStudio }: FormatGuideViewProps) {
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
                   Whether you are publishing chaptered audiobooks, producing two-host podcasts,
-                  narrating educational lessons, or turning team meetings into clear written
-                  reports, Samleng Studio delivers reliable studio tools in one clean, unified
-                  workspace.
+                  narrating educational lessons, or composing original Khmer and English songs,
+                  Samleng Studio delivers reliable studio tools in one clean, unified workspace.
                 </p>
               </div>
             </div>

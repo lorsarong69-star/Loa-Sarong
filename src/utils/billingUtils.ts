@@ -12,16 +12,18 @@ import type {
 
 export const OWNER_ADMIN_EMAIL = 'Lorsarong69@gmail.com';
 export const FREE_STARTER_CREDITS = 15;
+export const OWNER_UNLIMITED_CREDITS = 100000;
+export const OWNER_MONTHLY_ALLOWANCE = 10000;
 export const DEFAULT_KHR_RATE = 4100;
 export const MAX_KHQR_IMAGE_DATA_URL_CHARS = 220000;
-export const DEFAULT_ABA_KHQR_ASSET_URL = '/assets/aistudio/image_fd3faa91.png';
+export const DEFAULT_ABA_KHQR_ASSET_URL = '/assets/aistudio/image_d99271ca.png';
+export const LEGACY_ABA_KHQR_ASSET_URLS = ['/assets/aistudio/image_fd3faa91.png'] as const;
 
 export const CREDIT_COSTS = {
   voiceClip: 1,
   audiobookChapter: 2,
   songCompose: 1,
   songProduce: 3,
-  meetingReport: 2,
 } as const;
 
 export const SUBSCRIPTION_PLANS: SubscriptionPlanSpec[] = [
@@ -29,7 +31,7 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlanSpec[] = [
     id: 'free',
     name: 'Starter',
     khmerName: 'គម្រោងសាកល្បង',
-    tagline: 'Try Khmer & English voice, audiobook, song, and meeting tools.',
+    tagline: 'Try Khmer & English voice, audiobook, and song studio tools.',
     monthlyPriceUsd: 0,
     yearlyPriceUsd: 0,
     monthlyCredits: FREE_STARTER_CREDITS,
@@ -75,7 +77,7 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlanSpec[] = [
     features: [
       '1,000 Studio Credits every month',
       'Client & Agency commercial rights for ads, jingles & audiobooks',
-      'Unlimited Khmer/English Meeting Reports & executive summaries',
+      'Priority batch audiobook & podcast production workflows',
       'Highest Master 48 kHz lossless WAV & FLAC exports',
       'Priority support & custom billing invoices',
     ],
@@ -163,8 +165,8 @@ export const BILLING_CATALOG: BillingCatalogItem[] = [
 export const DEFAULT_STUDIO_BILLING_CONFIG: StudioBillingConfig = {
   merchantName: 'Samleng Studio Cambodia',
   bankName: 'ABA Bank (KHQR)',
-  accountNumber: '004 534 031',
-  khrAccountNumber: '600 020 397',
+  accountNumber: '',
+  khrAccountNumber: '',
   accountHolder: 'SARONG LOA',
   khqrImageUrl: DEFAULT_ABA_KHQR_ASSET_URL,
   abaPayLink: '',
@@ -203,6 +205,67 @@ export function createDefaultBillingAccount(userId: string): UserBillingAccount 
     totalSpentUsd: 0,
     createdAt: now,
     updatedAt: now,
+  };
+}
+
+export function createOwnerBillingAccount(userId: string): UserBillingAccount {
+  const now = new Date().toISOString();
+  return {
+    userId,
+    planId: 'business',
+    billingCycle: 'yearly',
+    creditsBalance: OWNER_UNLIMITED_CREDITS,
+    monthlyAllowance: OWNER_MONTHLY_ALLOWANCE,
+    status: 'active',
+    totalSpentUsd: 0,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export function shouldDeductBillingCredits(isOwnerAdmin: boolean): boolean {
+  return !isOwnerAdmin;
+}
+
+export interface EffectiveBillingDisplay {
+  isUnlimitedOwner: boolean;
+  effectivePlanId: PlanId;
+  sidebarPlanLabel: string;
+  sidebarCreditsLabel: string;
+  sidebarActionLabel: string;
+  summaryPlanLabel: string;
+  summaryCreditsLabel: string;
+  summaryQualityLabel: string;
+}
+
+export function resolveEffectiveBillingDisplay(
+  account: UserBillingAccount,
+  isOwnerAdmin: boolean,
+): EffectiveBillingDisplay {
+  if (isOwnerAdmin) {
+    return {
+      isUnlimitedOwner: true,
+      effectivePlanId: 'business',
+      sidebarPlanLabel: 'Owner · Full Access',
+      sidebarCreditsLabel: 'Unlimited · Free',
+      sidebarActionLabel: 'Admin',
+      summaryPlanLabel: 'Owner · Studio Business',
+      summaryCreditsLabel: 'Unlimited (Free)',
+      summaryQualityLabel: 'Master 320 kbps & FLAC',
+    };
+  }
+
+  const plan = getPlanSpecById(account.planId);
+  return {
+    isUnlimitedOwner: false,
+    effectivePlanId: account.planId,
+    sidebarPlanLabel: plan.name,
+    sidebarCreditsLabel: `${account.creditsBalance} credits`,
+    sidebarActionLabel: 'Upgrade',
+    summaryPlanLabel: `${plan.name}${plan.commercialLicense ? ' · Commercial' : ''}`,
+    summaryCreditsLabel: `${account.creditsBalance} credits`,
+    summaryQualityLabel:
+      plan.maxQuality === 'master' ? 'Master 320 kbps & FLAC' : 'Standard 128 kbps MP3',
   };
 }
 

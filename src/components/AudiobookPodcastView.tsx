@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { authFetch } from '../utils/authFetch';
 import {
   AlertCircle,
   AudioLines,
@@ -394,7 +395,7 @@ export function AudiobookPodcastView({
 
     try {
       const base64Data = await fileToBase64(file);
-      const res = await fetch('/api/audiobook/extract-book', {
+      const res = await authFetch('/api/audiobook/extract-book', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -475,7 +476,7 @@ export function AudiobookPodcastView({
     setConvertingTarget(targetFormat);
 
     try {
-      const res = await fetch('/api/audiobook/convert-script', {
+      const res = await authFetch('/api/audiobook/convert-script', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -702,7 +703,7 @@ export function AudiobookPodcastView({
     setIsMergingBook(true);
     setLocalError(null);
     try {
-      const res = await fetch('/api/audio/merge', {
+      const res = await authFetch('/api/audio/merge', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

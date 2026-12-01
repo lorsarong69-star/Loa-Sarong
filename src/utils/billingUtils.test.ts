@@ -4,18 +4,23 @@ import {
   DEFAULT_ABA_KHQR_ASSET_URL,
   DEFAULT_STUDIO_BILLING_CONFIG,
   OWNER_ADMIN_EMAIL,
+  OWNER_MONTHLY_ALLOWANCE,
+  OWNER_UNLIMITED_CREDITS,
   applyApprovedPurchaseToAccount,
   buildTelegramSupportHref,
   clampKhrRate,
   computeRevenueMetrics,
   createDefaultBillingAccount,
+  createOwnerBillingAccount,
   formatKhrFromUsd,
   formatUsd,
   getCatalogItemById,
   isOwnerAdminEmail,
   isValidKhqrDataUrl,
   parseStripeSignatureHeader,
+  resolveEffectiveBillingDisplay,
   sanitizeAbaPayLink,
+  shouldDeductBillingCredits,
   validateCheckoutItemInput,
   validateManualPaymentSubmission,
 } from './billingUtils';
@@ -27,6 +32,34 @@ test('isOwnerAdminEmail requires exact owner email AND verified status', () => {
   assert.equal(isOwnerAdminEmail(OWNER_ADMIN_EMAIL, false), false);
   assert.equal(isOwnerAdminEmail('someoneelse@gmail.com', true), false);
   assert.equal(isOwnerAdminEmail(null, true), false);
+});
+
+test('owner admin gets permanent full free access with zero credit deductions', () => {
+  assert.equal(shouldDeductBillingCredits(true), false);
+  assert.equal(shouldDeductBillingCredits(false), true);
+
+  const ownerDoc = createOwnerBillingAccount('owner-uid');
+  assert.equal(ownerDoc.planId, 'business');
+  assert.equal(ownerDoc.creditsBalance, OWNER_UNLIMITED_CREDITS);
+  assert.equal(ownerDoc.monthlyAllowance, OWNER_MONTHLY_ALLOWANCE);
+  assert.equal(ownerDoc.totalSpentUsd, 0);
+
+  // Even if a stale Firestore doc still had Starter / 9 credits, owner display is unlimited & free
+  const staleOwner = { ...createDefaultBillingAccount('owner-uid'), creditsBalance: 9 };
+  const ownerDisplay = resolveEffectiveBillingDisplay(staleOwner, true);
+  assert.equal(ownerDisplay.isUnlimitedOwner, true);
+  assert.equal(ownerDisplay.effectivePlanId, 'business');
+  assert.equal(ownerDisplay.sidebarPlanLabel, 'Owner · Full Access');
+  assert.equal(ownerDisplay.sidebarCreditsLabel, 'Unlimited · Free');
+  assert.equal(ownerDisplay.sidebarActionLabel, 'Admin');
+  assert.equal(ownerDisplay.summaryQualityLabel, 'Master 320 kbps & FLAC');
+
+  const regularDisplay = resolveEffectiveBillingDisplay(staleOwner, false);
+  assert.equal(regularDisplay.isUnlimitedOwner, false);
+  assert.equal(regularDisplay.effectivePlanId, 'free');
+  assert.equal(regularDisplay.sidebarPlanLabel, 'Starter');
+  assert.equal(regularDisplay.sidebarCreditsLabel, '9 credits');
+  assert.equal(regularDisplay.sidebarActionLabel, 'Upgrade');
 });
 
 test('validateCheckoutItemInput enforces authoritative server catalog and rejects unknown IDs', () => {
@@ -201,11 +234,11 @@ test('isValidKhqrDataUrl accepts safe image base64 data URLs and local /assets/ 
   assert.equal(isValidKhqrDataUrl('https://evil.com/qr.png'), false);
 });
 
-test('DEFAULT_STUDIO_BILLING_CONFIG includes owner ABA KHQR details and Telegram contact', () => {
-  assert.equal(DEFAULT_STUDIO_BILLING_CONFIG.accountNumber, '004 534 031');
-  assert.equal(DEFAULT_STUDIO_BILLING_CONFIG.khrAccountNumber, '600 020 397');
+test('DEFAULT_STUDIO_BILLING_CONFIG includes owner ABA KHQR details without exposed bank account numbers', () => {
+  assert.equal(DEFAULT_STUDIO_BILLING_CONFIG.accountNumber, '');
+  assert.equal(DEFAULT_STUDIO_BILLING_CONFIG.khrAccountNumber, '');
   assert.equal(DEFAULT_STUDIO_BILLING_CONFIG.accountHolder, 'SARONG LOA');
-  assert.equal(DEFAULT_STUDIO_BILLING_CONFIG.khqrImageUrl, '/assets/aistudio/image_fd3faa91.png');
+  assert.equal(DEFAULT_STUDIO_BILLING_CONFIG.khqrImageUrl, '/assets/aistudio/image_d99271ca.png');
   assert.match(DEFAULT_STUDIO_BILLING_CONFIG.supportContact, /010 791 145/);
 });
 

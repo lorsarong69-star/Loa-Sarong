@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { authFetch } from '../utils/authFetch';
 import {
   Check,
   Copy,
@@ -203,7 +204,7 @@ export function SongStudioView({
     setStatusMessage(null);
 
     try {
-      const response = await fetch('/api/song/compose', {
+      const response = await authFetch('/api/song/compose', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -268,7 +269,7 @@ export function SongStudioView({
           ? `បទចម្រៀង ${currentGenreOption.khmerLabel}`
           : `Original ${currentGenreOption.label}`);
 
-      const response = await fetch('/api/song/produce', {
+      const response = await authFetch('/api/song/produce', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -385,7 +386,7 @@ export function SongStudioView({
     setErrorMessage(null);
 
     try {
-      const response = await fetch('/api/audio/convert', {
+      const response = await authFetch('/api/audio/convert', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -454,7 +455,7 @@ export function SongStudioView({
 
   const handleLoadSong = (song: GeneratedSong) => {
     setActiveSongId(song.id);
-    setLanguage(song.language);
+    setLanguage(song.language === 'english' ? 'english' : 'khmer');
     setGenre(song.genre);
     setMood(song.mood);
     setVocalMode(song.vocalMode);
@@ -481,7 +482,7 @@ export function SongStudioView({
     <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
       <PageHeader
         title="Original Song Studio"
-        subtitle="Compose original Khmer, English, or bilingual lyrics with chords and produce stereo mastered songs with vocals and multi-instrument accompaniment."
+        subtitle="Compose original Khmer or English lyrics with chords and produce stereo mastered songs with vocals and multi-instrument accompaniment."
         icon={<Music2 className="w-5 h-5" />}
         iconTone="gold"
         actions={
@@ -559,12 +560,11 @@ export function SongStudioView({
               <SegmentedTabs
                 ariaLabel="Song language"
                 fullWidth
-                value={language}
+                value={language === 'english' ? 'english' : 'khmer'}
                 onChange={setLanguage}
                 items={[
                   { id: 'khmer', label: 'ភាសាខ្មែរ (Khmer)' },
                   { id: 'english', label: 'English' },
-                  { id: 'bilingual', label: 'ខ្មែរ + EN' },
                 ]}
               />
             </div>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { authFetch } from '../utils/authFetch';
 import {
   AlertCircle,
   ArrowLeft,
@@ -382,7 +383,7 @@ export function KidsBookStudioView({
     projectSnapshot: BookProject,
     page: BookPage,
   ): Promise<string> => {
-    const res = await fetch('/api/books/generate-illustration', {
+    const res = await authFetch('/api/books/generate-illustration', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -422,7 +423,7 @@ export function KidsBookStudioView({
     setBatchIllustrateStatus(null);
 
     try {
-      const res = await fetch('/api/books/generate-story', {
+      const res = await authFetch('/api/books/generate-story', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -553,7 +554,7 @@ export function KidsBookStudioView({
     setErrorMessage(null);
     setIllustratingPageId(currentPage.id);
     try {
-      const res = await fetch('/api/books/improve-illustration', {
+      const res = await authFetch('/api/books/improve-illustration', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { authFetch } from '../utils/authFetch';
 import {
   AlertCircle,
   Download,
@@ -75,6 +76,9 @@ export function VideoAnimatorView({
   const [loopPlayback, setLoopPlayback] = useState<boolean>(true);
   const [showOriginalPhoto, setShowOriginalPhoto] = useState<boolean>(false);
 
+  const [activeVideoBlobUrl, setActiveVideoBlobUrl] = useState<string | null>(null);
+  const [downloadingVideoId, setDownloadingVideoId] = useState<string | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const activeJobIdRef = useRef<string | null>(null);
   const pollTimerRef = useRef<number | null>(null);
@@ -100,6 +104,64 @@ export function VideoAnimatorView({
       stopPolling();
     };
   }, []);
+
+  useEffect(() => {
+    if (!activeVideo?.videoUrl) {
+      setActiveVideoBlobUrl(null);
+      return;
+    }
+    let cancelled = false;
+    let createdUrl: string | null = null;
+
+    void (async () => {
+      try {
+        const res = await authFetch(activeVideo.videoUrl);
+        if (!res.ok) {
+          throw new Error('Generated video session expired.');
+        }
+        const blob = await res.blob();
+        if (cancelled) return;
+        createdUrl = URL.createObjectURL(blob);
+        setActiveVideoBlobUrl(createdUrl);
+      } catch {
+        if (!cancelled) {
+          setActiveVideoBlobUrl(null);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
+      }
+    };
+  }, [activeVideo?.id, activeVideo?.videoUrl]);
+
+  const handleDownloadVideo = async (item: GeneratedVideoItem) => {
+    if (downloadingVideoId) return;
+    setDownloadingVideoId(item.id);
+    setErrorMessage(null);
+    try {
+      const res = await authFetch(item.downloadUrl);
+      if (!res.ok) {
+        throw new Error('This video is no longer cached on the server. Please generate again.');
+      }
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = buildVideoDownloadFilename(item.prompt, item.aspectRatio);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Unable to download video right now.');
+    } finally {
+      setDownloadingVideoId(null);
+    }
+  };
 
   const readImageFile = (file: File) => {
     setErrorMessage(null);
@@ -206,7 +268,7 @@ export function VideoAnimatorView({
     const finalComposedPrompt = composeVideoPrompt(trimmedPrompt, snapshotDirectionId);
 
     try {
-      const startRes = await fetch('/api/video/animate', {
+      const startRes = await authFetch('/api/video/animate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -238,7 +300,7 @@ export function VideoAnimatorView({
       const pollJob = async () => {
         if (activeJobIdRef.current !== jobId) return;
         try {
-          const pollRes = await fetch(`/api/video/jobs/${encodeURIComponent(jobId)}`);
+          const pollRes = await authFetch(`/api/video/jobs/${encodeURIComponent(jobId)}`);
           const pollData = (await pollRes.json().catch(() => ({}))) as Partial<VideoJobPollResponse> & {
             error?: string;
           };
@@ -759,17 +821,17 @@ export function VideoAnimatorView({
                       <span>Loop</span>
                     </button>
 
-                    <a
-                      href={activeVideo.downloadUrl}
-                      download={buildVideoDownloadFilename(
-                        activeVideo.prompt,
-                        activeVideo.aspectRatio,
-                      )}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap"
+                    <button
+                      type="button"
+                      disabled={downloadingVideoId === activeVideo.id}
+                      onClick={() => void handleDownloadVideo(activeVideo)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
                     >
                       <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Download MP4</span>
-                    </a>
+                      <span>
+                        {downloadingVideoId === activeVideo.id ? 'Downloading…' : 'Download MP4'}
+                      </span>
+                    </button>
                   </>
                 )}
               </div>
@@ -787,10 +849,10 @@ export function VideoAnimatorView({
                 }`}
               >
                 {/* Completed Video Player */}
-                {activeVideo && !isGenerating && !showOriginalPhoto ? (
+                {activeVideo && !isGenerating && !showOriginalPhoto && activeVideoBlobUrl ? (
                   <video
                     key={activeVideo.id}
-                    src={activeVideo.videoUrl}
+                    src={activeVideoBlobUrl}
                     controls
                     playsInline
                     loop={loopPlayback}
@@ -938,14 +1000,15 @@ export function VideoAnimatorView({
                       </button>
 
                       <div className="flex items-center gap-1.5 shrink-0">
-                        <a
-                          href={item.downloadUrl}
-                          download={buildVideoDownloadFilename(item.prompt, item.aspectRatio)}
+                        <button
+                          type="button"
+                          disabled={downloadingVideoId === item.id}
+                          onClick={() => void handleDownloadVideo(item)}
                           aria-label={`Download video for ${item.sourceImageName}`}
-                          className="p-2 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors"
+                          className="p-2 text-slate-600 hover:text-blue-700 hover:bg-blue-50 disabled:opacity-50 rounded-lg transition-colors"
                         >
                           <Download className="w-4 h-4" aria-hidden="true" />
-                        </a>
+                        </button>
                         <button
                           type="button"
                           onClick={() => {

@@ -24,9 +24,6 @@ const VideoAnimatorView = lazy(() =>
 const VoiceCatalogView = lazy(() =>
   import('./components/VoiceCatalogView').then((m) => ({ default: m.VoiceCatalogView })),
 );
-const MeetingReportView = lazy(() =>
-  import('./components/MeetingReportView').then((m) => ({ default: m.MeetingReportView })),
-);
 const SongStudioView = lazy(() =>
   import('./components/SongStudioView').then((m) => ({ default: m.SongStudioView })),
 );
@@ -48,7 +45,6 @@ import type {
   UserBillingAccount,
 } from './types/billing';
 import type { BookProject } from './types/book';
-import type { MeetingReport } from './types/meeting';
 import type { GeneratedSong } from './types/song';
 import type {
   AudioFormat,
@@ -62,6 +58,7 @@ import type {
 } from './types/tts';
 import type { GeneratedVideoItem } from './types/video';
 import { useAuth } from './context/AuthContext';
+import { authFetch } from './utils/authFetch';
 import { base64ToBlob, buildDownloadFilename } from './utils/audioUtils';
 import {
   deleteBookProjectFromStorage,
@@ -74,11 +71,6 @@ import {
   loadSavedClips,
   saveClipToStorage,
 } from './utils/clipStorage';
-import {
-  deleteMeetingReportFromStorage,
-  loadSavedMeetingReports,
-  saveMeetingReportToStorage,
-} from './utils/meetingStorage';
 import {
   deleteSongFromStorage,
   loadSavedSongs,
@@ -98,8 +90,9 @@ import {
   CREDIT_COSTS,
   DEFAULT_STUDIO_BILLING_CONFIG,
   createDefaultBillingAccount,
-  getPlanSpecById,
   isOwnerAdminEmail,
+  resolveEffectiveBillingDisplay,
+  shouldDeductBillingCredits,
 } from './utils/billingUtils';
 import {
   clearFirestoreClips,
@@ -107,14 +100,12 @@ import {
   createPaymentRequest,
   deleteFirestoreBookProject,
   deleteFirestoreClip,
-  deleteFirestoreMeetingReport,
   deleteFirestoreSong,
   deleteFirestoreVideoRecord,
   ensureUserBillingAccount,
   reviewPaymentRequest,
   saveFirestoreBookProject,
   saveFirestoreClip,
-  saveFirestoreMeetingReport,
   saveFirestoreSong,
   saveFirestoreStudioPreferences,
   saveFirestoreVideoRecord,
@@ -122,7 +113,6 @@ import {
   subscribeToAllPaymentRequests,
   subscribeToFirestoreBookProjects,
   subscribeToFirestoreClips,
-  subscribeToFirestoreMeetingReports,
   subscribeToFirestoreSongs,
   subscribeToStudioBillingConfig,
   subscribeToUserBillingAccount,
@@ -173,9 +163,6 @@ export default function App() {
   const [clips, setClips] = useState<GeneratedClip[]>([]);
   const [songs, setSongs] = useState<GeneratedSong[]>([]);
   const [videos, setVideos] = useState<GeneratedVideoItem[]>([]);
-  const [meetingReports, setMeetingReports] = useState<MeetingReport[]>(() =>
-    loadSavedMeetingReports(),
-  );
   const [billingAccount, setBillingAccount] = useState<UserBillingAccount>(() =>
     createDefaultBillingAccount('guest'),
   );
@@ -200,6 +187,7 @@ export default function App() {
   const [downloadingFormat, setDownloadingFormat] = useState<AudioFormat | null>(null);
 
   const isOwnerAdmin = isOwnerAdminEmail(user?.email, emailVerified);
+  const billingDisplay = resolveEffectiveBillingDisplay(billingAccount, isOwnerAdmin);
 
   // Shared preview / library audio playback controller
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -210,6 +198,25 @@ export default function App() {
   const [playingLibraryClipId, setPlayingLibraryClipId] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const canonicalUrl = `${window.location.origin}${window.location.pathname}`;
+    let canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (!canonicalLink) {
+      canonicalLink = document.createElement('link');
+      canonicalLink.rel = 'canonical';
+      document.head.appendChild(canonicalLink);
+    }
+    canonicalLink.href = canonicalUrl;
+
+    let ogUrlMeta = document.querySelector<HTMLMetaElement>('meta[property="og:url"]');
+    if (!ogUrlMeta) {
+      ogUrlMeta = document.createElement('meta');
+      ogUrlMeta.setAttribute('property', 'og:url');
+      document.head.appendChild(ogUrlMeta);
+    }
+    ogUrlMeta.content = canonicalUrl;
+  }, []);
 
   useEffect(() => {
     if (retryCooldownSeconds === null || retryCooldownSeconds <= 0) {
@@ -251,7 +258,6 @@ export default function App() {
     let active = true;
     let unsubscribeClips: (() => void) | null = null;
     let unsubscribeBooks: (() => void) | null = null;
-    let unsubscribeMeetings: (() => void) | null = null;
     let unsubscribeSongs: (() => void) | null = null;
     let unsubscribeBilling: (() => void) | null = null;
     let unsubscribeBillingConfig: (() => void) | null = null;
@@ -260,6 +266,21 @@ export default function App() {
     hydratedPrefsRef.current = false;
 
     const loadUserWorkspace = async () => {
+      if (!user || !emailVerified) {
+        audioBufferByIdRef.current.clear();
+        songAudioByIdRef.current.clear();
+        setClips([]);
+        setActiveClipId(null);
+        setSongs([]);
+        setVideos([]);
+        setBookProjects([]);
+        setActiveBookId('');
+        setUserPaymentRequests([]);
+        setAllPaymentRequests([]);
+        setBillingAccount(createDefaultBillingAccount('guest'));
+        return;
+      }
+
       // Hydrate local IndexedDB caches in the background without blocking Firestore startup
       const localHydrationPromise = Promise.all([
         loadSavedClips(),
@@ -305,6 +326,7 @@ export default function App() {
         }
         return { localSaved, localBooks, localSongs };
       });
+      void localHydrationPromise;
 
       if (user && emailVerified) {
         const sqlClipsRef: GeneratedClip[] = [];
@@ -438,32 +460,7 @@ export default function App() {
           },
         );
 
-        // 5. Subscribe to real-time Firestore Meeting Reports
-        unsubscribeMeetings = subscribeToFirestoreMeetingReports(
-          user.uid,
-          (firestoreReports) => {
-            if (!active) return;
-            setMeetingReports((prevLocal) => {
-              const merged = new Map<string, MeetingReport>();
-              for (const rep of firestoreReports) {
-                merged.set(rep.id, rep);
-              }
-              for (const loc of prevLocal) {
-                if (!merged.has(loc.id)) {
-                  merged.set(loc.id, loc);
-                }
-              }
-              return Array.from(merged.values()).sort(
-                (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
-              );
-            });
-          },
-          () => {
-            // Keep local meeting reports usable if cloud sync temporarily fails
-          },
-        );
-
-        // 6. Subscribe to real-time Firestore Original Songs
+        // 5. Subscribe to real-time Firestore Original Songs
         unsubscribeSongs = subscribeToFirestoreSongs(
           user.uid,
           (firestoreSongs) => {
@@ -493,8 +490,9 @@ export default function App() {
         );
 
         // 7. Billing account, KHQR payout config, and payment orders
-        void ensureUserBillingAccount(user.uid).catch(() => {
-          // Default starter state already populated locally
+        const ownerUser = isOwnerAdminEmail(user.email, emailVerified);
+        void ensureUserBillingAccount(user.uid, ownerUser).catch(() => {
+          // Default state already populated locally
         });
         unsubscribeBilling = subscribeToUserBillingAccount(
           user.uid,
@@ -604,11 +602,6 @@ export default function App() {
         })();
         return;
       }
-
-      const { localSaved } = await localHydrationPromise;
-      if (!active) return;
-      setClips(localSaved);
-      setActiveClipId(localSaved[0]?.id ?? null);
     };
 
     void loadUserWorkspace();
@@ -620,9 +613,6 @@ export default function App() {
       }
       if (unsubscribeBooks) {
         unsubscribeBooks();
-      }
-      if (unsubscribeMeetings) {
-        unsubscribeMeetings();
       }
       if (unsubscribeSongs) {
         unsubscribeSongs();
@@ -741,7 +731,7 @@ export default function App() {
     setLoadingPreviewVoiceId(voiceId);
 
     try {
-      const res = await fetch('/api/tts/preview', {
+      const res = await authFetch('/api/tts/preview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ voiceId, deliveryStyle: activeStyle }),
@@ -817,7 +807,7 @@ export default function App() {
     setRetryCooldownSeconds(null);
 
     try {
-      const response = await fetch('/api/tts/synthesize', {
+      const response = await authFetch('/api/tts/synthesize', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -886,7 +876,9 @@ export default function App() {
       setActiveClipId(newClip.id);
       await saveClipToStorage(newClip);
       if (user) {
-        void consumeUserBillingCredits(user.uid, CREDIT_COSTS.voiceClip).catch(() => {});
+        if (shouldDeductBillingCredits(isOwnerAdmin)) {
+          void consumeUserBillingCredits(user.uid, CREDIT_COSTS.voiceClip).catch(() => {});
+        }
         try {
           await saveFirestoreClip(user.uid, newClip);
         } catch (saveErr) {
@@ -968,7 +960,7 @@ export default function App() {
     setDownloadingFormat(format);
     setErrorMessage(null);
     try {
-      const response = await fetch('/api/audio/convert', {
+      const response = await authFetch('/api/audio/convert', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1235,46 +1227,6 @@ export default function App() {
     setActiveTab('audiobook');
   };
 
-  const handleSaveMeetingReport = async (report: MeetingReport) => {
-    setMeetingReports((prev) => {
-      const next = [report, ...prev.filter((r) => r.id !== report.id)];
-      return next.sort(
-        (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
-      );
-    });
-    saveMeetingReportToStorage(report);
-    if (user) {
-      try {
-        if (!hydratedPrefsRef.current) {
-          await upsertFirestoreUserProfile(user, latestPrefsRef.current);
-          hydratedPrefsRef.current = true;
-        }
-        await saveFirestoreMeetingReport(user.uid, report);
-      } catch {
-        // Local copy is already persisted; ignore non-blocking cloud error
-      }
-    }
-  };
-
-  const handleDeleteMeetingReport = async (reportId: string) => {
-    setMeetingReports((prev) => prev.filter((r) => r.id !== reportId));
-    deleteMeetingReportFromStorage(reportId);
-    if (user) {
-      void deleteFirestoreMeetingReport(user.uid, reportId).catch(() => {
-        // Non-blocking cleanup
-      });
-    }
-  };
-
-  const handleSendMeetingSummaryToVoiceStudio = (summaryTitle: string, summaryText: string) => {
-    setMode('single');
-    setTitle(summaryTitle.slice(0, 120));
-    setScriptText(summaryText.slice(0, 5000));
-    setDeliveryStyle('formal');
-    setErrorMessage(null);
-    setActiveTab('studio');
-  };
-
   const handleSaveSong = async (song: GeneratedSong) => {
     if (song.wavBase64) {
       songAudioByIdRef.current.set(song.id, song.wavBase64);
@@ -1282,7 +1234,9 @@ export default function App() {
     setSongs((prev) => [song, ...prev.filter((s) => s.id !== song.id)]);
     await saveSongToStorage(song);
     if (user) {
-      void consumeUserBillingCredits(user.uid, CREDIT_COSTS.songProduce).catch(() => {});
+      if (shouldDeductBillingCredits(isOwnerAdmin)) {
+        void consumeUserBillingCredits(user.uid, CREDIT_COSTS.songProduce).catch(() => {});
+      }
       try {
         if (!hydratedPrefsRef.current) {
           await upsertFirestoreUserProfile(user, latestPrefsRef.current);
@@ -1506,9 +1460,11 @@ export default function App() {
         clipCount={clips.length}
         voiceCount={VOICE_PROFILES.length}
         songCount={songs.length}
-        meetingCount={meetingReports.length}
-        planLabel={getPlanSpecById(billingAccount.planId).name}
+        planLabel={billingDisplay.sidebarPlanLabel}
         creditsBalance={billingAccount.creditsBalance}
+        creditsLabel={billingDisplay.sidebarCreditsLabel}
+        billingActionLabel={billingDisplay.sidebarActionLabel}
+        isOwnerAdmin={isOwnerAdmin}
         pendingPaymentsCount={
           isOwnerAdmin
             ? allPaymentRequests.filter((r) => r.status === 'pending').length
@@ -1626,15 +1582,6 @@ export default function App() {
               onSaveSong={handleSaveSong}
               onDeleteSong={handleDeleteSong}
               selectedQuality={selectedQuality}
-            />
-          )}
-
-          {activeTab === 'meeting' && (
-            <MeetingReportView
-              savedReports={meetingReports}
-              onSaveReport={handleSaveMeetingReport}
-              onDeleteReport={handleDeleteMeetingReport}
-              onSendSummaryToVoiceStudio={handleSendMeetingSummaryToVoiceStudio}
             />
           )}
 

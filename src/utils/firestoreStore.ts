@@ -35,12 +35,6 @@ import type {
 } from '../types/book';
 import type { GeneratedVideoItem, VideoAspectRatio, VideoDuration, VideoResolution } from '../types/video';
 import type {
-  MeetingActionItem,
-  MeetingLanguage,
-  MeetingReport,
-  MeetingReportTemplate,
-} from '../types/meeting';
-import type {
   GeneratedSong,
   SongGenreId,
   SongLanguage,
@@ -59,7 +53,6 @@ import type {
 } from '../types/billing';
 import { clampAudioSettings } from './audioUtils';
 import { prepareProjectForFirestoreSync } from './bookUtils';
-import { normalizeMeetingReportPayload } from './meetingUtils';
 import {
   clampSongBpm,
   parseLyricsToSections,
@@ -67,9 +60,13 @@ import {
 import {
   DEFAULT_STUDIO_BILLING_CONFIG,
   FREE_STARTER_CREDITS,
+  LEGACY_ABA_KHQR_ASSET_URLS,
+  OWNER_MONTHLY_ALLOWANCE,
+  OWNER_UNLIMITED_CREDITS,
   applyApprovedPurchaseToAccount,
   clampKhrRate,
   createDefaultBillingAccount,
+  createOwnerBillingAccount,
   getCatalogItemById,
   isValidKhqrDataUrl,
   sanitizeAbaPayLink,
@@ -565,140 +562,6 @@ export async function deleteFirestoreBookProject(uid: string, projectId: string)
   }
 }
 
-const VALID_MEETING_LANGUAGES: MeetingLanguage[] = ['bilingual', 'khmer', 'english'];
-const VALID_MEETING_TEMPLATES: MeetingReportTemplate[] = ['executive', 'action-focused', 'detailed'];
-
-export function subscribeToFirestoreMeetingReports(
-  uid: string,
-  onReports: (reports: MeetingReport[]) => void,
-  onError?: (error: unknown) => void,
-): Unsubscribe {
-  const safeUid = sanitizeId(uid, 'user');
-  const colPath = `users/${safeUid}/meetingReports`;
-  const reportsQuery = query(
-    collection(db, 'users', safeUid, 'meetingReports'),
-    where('userId', '==', safeUid),
-    limit(50),
-  );
-
-  return onSnapshot(
-    reportsQuery,
-    (snapshot) => {
-      const records: MeetingReport[] = snapshot.docs
-        .map((docSnap) => {
-          const d = docSnap.data();
-          const normalized = normalizeMeetingReportPayload(d, {
-            title: typeof d.title === 'string' ? d.title : 'Meeting Report',
-            meetingDate:
-              typeof d.meetingDate === 'string' && d.meetingDate
-                ? d.meetingDate
-                : new Date().toISOString().slice(0, 10),
-            language: VALID_MEETING_LANGUAGES.includes(d.language)
-              ? (d.language as MeetingLanguage)
-              : 'bilingual',
-            template: VALID_MEETING_TEMPLATES.includes(d.template)
-              ? (d.template as MeetingReportTemplate)
-              : 'executive',
-            durationSeconds: Number.isFinite(Number(d.durationSeconds))
-              ? Number(d.durationSeconds)
-              : 0,
-            transcript: typeof d.transcript === 'string' ? d.transcript : '',
-          });
-          return {
-            id: typeof d.id === 'string' ? d.id : docSnap.id,
-            ...normalized,
-            actionItems: normalized.actionItems as MeetingActionItem[],
-            createdAt: toIsoTimestamp(d.createdAt),
-            updatedAt: toIsoTimestamp(d.updatedAt),
-          };
-        })
-        .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-
-      onReports(records);
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, colPath);
-      } catch (wrapped) {
-        onError?.(wrapped);
-      }
-    },
-  );
-}
-
-export async function saveFirestoreMeetingReport(
-  uid: string,
-  report: MeetingReport,
-): Promise<void> {
-  const safeUid = sanitizeId(uid, 'user');
-  const safeReportId = sanitizeId(report.id, 'meeting');
-  const docPath = `users/${safeUid}/meetingReports/${safeReportId}`;
-  const normalized = normalizeMeetingReportPayload(
-    {
-      title: report.title,
-      executiveSummary: report.executiveSummary,
-      participants: report.participants,
-      keyPoints: report.keyPoints,
-      decisions: report.decisions,
-      actionItems: report.actionItems,
-      nextSteps: report.nextSteps,
-    },
-    {
-      title: report.title,
-      meetingDate: report.meetingDate || new Date().toISOString().slice(0, 10),
-      language: VALID_MEETING_LANGUAGES.includes(report.language) ? report.language : 'bilingual',
-      template: VALID_MEETING_TEMPLATES.includes(report.template) ? report.template : 'executive',
-      durationSeconds: report.durationSeconds,
-      transcript: report.transcript.trim() || ' ',
-    },
-  );
-
-  const docRef = doc(db, 'users', safeUid, 'meetingReports', safeReportId);
-  const editableFields = {
-    title: normalized.title,
-    meetingDate: normalized.meetingDate,
-    language: normalized.language,
-    template: normalized.template,
-    durationSeconds: normalized.durationSeconds,
-    transcript: normalized.transcript || ' ',
-    executiveSummary: normalized.executiveSummary || ' ',
-    participants: normalized.participants,
-    keyPoints: normalized.keyPoints,
-    decisions: normalized.decisions,
-    actionItems: normalized.actionItems,
-    nextSteps: normalized.nextSteps,
-    updatedAt: serverTimestamp(),
-  };
-
-  try {
-    const existing = await getDoc(docRef);
-    if (existing.exists()) {
-      await updateDoc(docRef, editableFields);
-    } else {
-      await setDoc(docRef, {
-        id: safeReportId,
-        userId: safeUid,
-        ...editableFields,
-        createdAt: serverTimestamp(),
-      });
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, docPath);
-  }
-}
-
-export async function deleteFirestoreMeetingReport(uid: string, reportId: string): Promise<void> {
-  const safeUid = sanitizeId(uid, 'user');
-  const safeReportId = sanitizeId(reportId, 'meeting');
-  const docPath = `users/${safeUid}/meetingReports/${safeReportId}`;
-
-  try {
-    await deleteDoc(doc(db, 'users', safeUid, 'meetingReports', safeReportId));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, docPath);
-  }
-}
-
 const VALID_SONG_LANGUAGES: SongLanguage[] = ['khmer', 'english', 'bilingual'];
 const VALID_SONG_GENRES: SongGenreId[] = [
   'khmer-romvong',
@@ -900,7 +763,10 @@ function parseUserBillingDoc(
   };
 }
 
-export async function ensureUserBillingAccount(uid: string): Promise<UserBillingAccount> {
+export async function ensureUserBillingAccount(
+  uid: string,
+  isOwnerAdmin = false,
+): Promise<UserBillingAccount> {
   const safeUid = sanitizeId(uid, 'user');
   const docPath = `users/${safeUid}/billing/account`;
   const docRef = doc(db, 'users', safeUid, 'billing', 'account');
@@ -908,8 +774,50 @@ export async function ensureUserBillingAccount(uid: string): Promise<UserBilling
   try {
     const snap = await getDoc(docRef);
     if (snap.exists()) {
-      return parseUserBillingDoc(safeUid, snap.data() as Record<string, unknown>);
+      const existing = parseUserBillingDoc(safeUid, snap.data() as Record<string, unknown>);
+      if (
+        isOwnerAdmin &&
+        (existing.planId !== 'business' ||
+          existing.creditsBalance < OWNER_UNLIMITED_CREDITS ||
+          existing.monthlyAllowance < OWNER_MONTHLY_ALLOWANCE ||
+          existing.status !== 'active')
+      ) {
+        await updateDoc(docRef, {
+          planId: 'business',
+          billingCycle: 'yearly',
+          creditsBalance: OWNER_UNLIMITED_CREDITS,
+          monthlyAllowance: OWNER_MONTHLY_ALLOWANCE,
+          status: 'active',
+          updatedAt: serverTimestamp(),
+        });
+        return {
+          ...existing,
+          planId: 'business',
+          billingCycle: 'yearly',
+          creditsBalance: OWNER_UNLIMITED_CREDITS,
+          monthlyAllowance: OWNER_MONTHLY_ALLOWANCE,
+          status: 'active',
+          updatedAt: new Date().toISOString(),
+        };
+      }
+      return existing;
     }
+
+    if (isOwnerAdmin) {
+      await setDoc(docRef, {
+        userId: safeUid,
+        planId: 'business',
+        billingCycle: 'yearly',
+        creditsBalance: OWNER_UNLIMITED_CREDITS,
+        monthlyAllowance: OWNER_MONTHLY_ALLOWANCE,
+        status: 'active',
+        totalSpentUsd: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return createOwnerBillingAccount(safeUid);
+    }
+
     await setDoc(docRef, {
       userId: safeUid,
       planId: 'free',
@@ -991,15 +899,16 @@ export function subscribeToStudioBillingConfig(
         return;
       }
       const d = snap.data();
-      const rawAccount = typeof d.accountNumber === 'string' ? d.accountNumber.trim() : '';
-      const isLegacyPlaceholderAccount =
-        !rawAccount || rawAccount.toLowerCase().includes('set your aba');
       const rawHolder = typeof d.accountHolder === 'string' ? d.accountHolder.trim() : '';
       const isLegacyPlaceholderHolder =
         !rawHolder || rawHolder.toLowerCase() === 'samleng studio owner';
       const rawSupport = typeof d.supportContact === 'string' ? d.supportContact.trim() : '';
       const isLegacyPlaceholderSupport =
         !rawSupport || rawSupport.toLowerCase().includes('configured by owner');
+      const rawKhqr = typeof d.khqrImageUrl === 'string' ? d.khqrImageUrl.trim() : '';
+      const isLegacyKhqr =
+        !rawKhqr ||
+        (LEGACY_ABA_KHQR_ASSET_URLS as readonly string[]).includes(rawKhqr);
 
       onConfig({
         merchantName:
@@ -1010,22 +919,15 @@ export function subscribeToStudioBillingConfig(
           typeof d.bankName === 'string' && d.bankName.trim()
             ? d.bankName
             : DEFAULT_STUDIO_BILLING_CONFIG.bankName,
-        accountNumber: isLegacyPlaceholderAccount
-          ? DEFAULT_STUDIO_BILLING_CONFIG.accountNumber
-          : rawAccount,
-        khrAccountNumber:
-          typeof d.khrAccountNumber === 'string'
-            ? d.khrAccountNumber
-            : DEFAULT_STUDIO_BILLING_CONFIG.khrAccountNumber,
+        accountNumber: '',
+        khrAccountNumber: '',
         accountHolder: isLegacyPlaceholderHolder
           ? DEFAULT_STUDIO_BILLING_CONFIG.accountHolder
           : rawHolder,
         khqrImageUrl:
-          typeof d.khqrImageUrl === 'string' && d.khqrImageUrl && isValidKhqrDataUrl(d.khqrImageUrl)
-            ? d.khqrImageUrl
-            : isLegacyPlaceholderAccount
-              ? DEFAULT_STUDIO_BILLING_CONFIG.khqrImageUrl
-              : '',
+          !isLegacyKhqr && isValidKhqrDataUrl(rawKhqr)
+            ? rawKhqr
+            : DEFAULT_STUDIO_BILLING_CONFIG.khqrImageUrl,
         abaPayLink:
           typeof d.abaPayLink === 'string' ? sanitizeAbaPayLink(d.abaPayLink) : '',
         khrRate: clampKhrRate(d.khrRate),
@@ -1061,10 +963,8 @@ export async function saveStudioBillingConfig(
       100,
     ),
     bankName: (config.bankName.trim() || DEFAULT_STUDIO_BILLING_CONFIG.bankName).slice(0, 80),
-    accountNumber: (
-      config.accountNumber.trim() || DEFAULT_STUDIO_BILLING_CONFIG.accountNumber
-    ).slice(0, 80),
-    khrAccountNumber: (config.khrAccountNumber || '').trim().slice(0, 80),
+    accountNumber: '',
+    khrAccountNumber: '',
     accountHolder: (
       config.accountHolder.trim() || DEFAULT_STUDIO_BILLING_CONFIG.accountHolder
     ).slice(0, 100),

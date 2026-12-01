@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   BookAudio,
-  ClipboardList,
   Eye,
   EyeOff,
   Loader2,
@@ -55,11 +54,6 @@ const STUDIO_HIGHLIGHTS = [
     icon: Music2,
     title: 'Song Studio',
     description: 'Compose original Khmer & English lyrics with singing vocals and studio backing tracks.',
-  },
-  {
-    icon: ClipboardList,
-    title: 'Meeting Reports',
-    description: 'Transcribe recordings into clear executive summaries, decisions, and action items.',
   },
 ];
 
@@ -299,11 +293,11 @@ export function AuthGate({
 
             <div className="space-y-1.5 lg:space-y-2">
               <h1 className="text-lg sm:text-2xl font-bold tracking-tight text-white leading-snug">
-                Bring voices, songs, stories, and meetings to life.
+                Bring voices, songs, and stories to life.
               </h1>
               <p className="text-xs sm:text-sm text-navy-100/90 leading-relaxed">
                 Your all-in-one Khmer &amp; English studio for whole-book audiobooks, two-host
-                podcasts, original songs, expressive voiceovers, and organized meeting reports.
+                podcasts, original songs with vocals, and expressive studio voiceovers.
               </p>
             </div>
           </div>

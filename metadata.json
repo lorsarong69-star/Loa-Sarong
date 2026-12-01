@@ -1,6 +1,6 @@
 {
   "name": "Samleng Studio",
-  "description": "All-in-one Khmer and English studio for whole-book audiobooks, two-host podcasts, original songs with vocals, studio voiceovers, and structured meeting reports.",
+  "description": "Create natural Khmer and English audiobooks, two-host podcasts, original songs, and studio voiceovers with Samleng Studio.",
   "requestFramePermissions": ["microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

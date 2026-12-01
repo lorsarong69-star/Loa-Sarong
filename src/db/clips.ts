@@ -49,6 +49,13 @@ export async function listUserAudioClips(userUid: string): Promise<GeneratedClip
   }
 }
 
+export class ClipOwnershipError extends Error {
+  constructor() {
+    super('You do not have permission to modify this audio clip.');
+    this.name = 'ClipOwnershipError';
+  }
+}
+
 export async function saveUserAudioClip(
   userUid: string,
   clip: GeneratedClip,
@@ -85,8 +92,13 @@ export async function saveUserAudioClip(
           defaultFormat: clip.defaultFormat,
           quality: clip.quality,
         },
+        setWhere: eq(audioClips.userUid, userUid),
       })
       .returning();
+
+    if (!saved) {
+      throw new ClipOwnershipError();
+    }
 
     return {
       ...clip,
@@ -94,6 +106,9 @@ export async function saveUserAudioClip(
       createdAt: saved.createdAt.toISOString(),
     };
   } catch (error) {
+    if (error instanceof ClipOwnershipError) {
+      throw error;
+    }
     console.error('Failed to save user audio clip:', error);
     throw new Error('Could not save audio clip. Please try again later.', {
       cause: error,

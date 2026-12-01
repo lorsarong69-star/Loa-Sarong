@@ -457,115 +457,6 @@
         "updatedAt"
       ]
     },
-    "MeetingReportRecord": {
-      "title": "MeetingReportRecord",
-      "description": "Persisted meeting transcription and structured executive meeting report owned strictly by userId.",
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Unique meeting report identifier."
-        },
-        "userId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Owner Firebase Auth UID."
-        },
-        "title": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 160,
-          "description": "Meeting report title."
-        },
-        "meetingDate": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 32,
-          "description": "ISO date label of the meeting."
-        },
-        "language": {
-          "type": "string",
-          "enum": ["bilingual", "khmer", "english"],
-          "maxLength": 16,
-          "description": "Report output language."
-        },
-        "template": {
-          "type": "string",
-          "enum": ["executive", "action-focused", "detailed"],
-          "maxLength": 20,
-          "description": "Structured report template."
-        },
-        "durationSeconds": {
-          "type": "number",
-          "description": "Recorded meeting duration in seconds (0 to 28800)."
-        },
-        "transcript": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 30000,
-          "description": "Transcribed meeting text."
-        },
-        "executiveSummary": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 2500,
-          "description": "Concise executive summary of the meeting."
-        },
-        "participants": {
-          "type": "array",
-          "description": "Identified meeting participants (max 20)."
-        },
-        "keyPoints": {
-          "type": "array",
-          "description": "Key discussion points (max 20)."
-        },
-        "decisions": {
-          "type": "array",
-          "description": "Key decisions reached during the meeting (max 20)."
-        },
-        "actionItems": {
-          "type": "array",
-          "description": "Structured action items with owner, due date, priority, and completion status (max 30)."
-        },
-        "nextSteps": {
-          "type": "array",
-          "description": "Follow-up next steps (max 20)."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server creation timestamp."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server last-updated timestamp."
-        }
-      },
-      "required": [
-        "id",
-        "userId",
-        "title",
-        "meetingDate",
-        "language",
-        "template",
-        "durationSeconds",
-        "transcript",
-        "executiveSummary",
-        "participants",
-        "keyPoints",
-        "decisions",
-        "actionItems",
-        "nextSteps",
-        "createdAt",
-        "updatedAt"
-      ]
-    },
     "SongRecord": {
       "title": "SongRecord",
       "description": "Persisted original Khmer, English, or bilingual song composition metadata, lyrics, chords, and arrangement (excludes large raw binary audio).",
@@ -768,14 +659,13 @@
         },
         "accountNumber": {
           "type": "string",
-          "minLength": 1,
           "maxLength": 80,
-          "description": "ABA USD account number or KHQR account ID."
+          "description": "Optional ABA USD account number (kept empty when QR-only)."
         },
         "khrAccountNumber": {
           "type": "string",
           "maxLength": 80,
-          "description": "Optional ABA KHR account number."
+          "description": "Optional ABA KHR account number (kept empty when QR-only)."
         },
         "accountHolder": {
           "type": "string",
@@ -1038,10 +928,6 @@
     "/users/{userId}/bookProjects/{projectId}": {
       "schema": { "$ref": "#/entities/BookProjectRecord" },
       "description": "User's saved AI-assisted children's book design projects."
-    },
-    "/users/{userId}/meetingReports/{reportId}": {
-      "schema": { "$ref": "#/entities/MeetingReportRecord" },
-      "description": "User's recorded meeting transcripts and structured meeting reports."
     },
     "/users/{userId}/songs/{songId}": {
       "schema": { "$ref": "#/entities/SongRecord" },

@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   Clock,
   Coins,
-  Copy,
   CreditCard,
   Crown,
   Download,
@@ -46,8 +45,8 @@ import {
   formatKhrFromUsd,
   formatUsd,
   getCatalogItemById,
-  getPlanSpecById,
   isValidKhqrDataUrl,
+  resolveEffectiveBillingDisplay,
   sanitizeAbaPayLink,
   validateManualPaymentSubmission,
 } from '../utils/billingUtils';
@@ -177,7 +176,6 @@ export function BillingView({
     tone: 'success' | 'error';
     message: string;
   } | null>(null);
-  const [copiedField, setCopiedField] = useState<'usd' | 'khr' | null>(null);
   const [localBanner, setLocalBanner] = useState<{
     tone: 'success' | 'error' | 'info';
     message: string;
@@ -222,7 +220,7 @@ export function BillingView({
     }
   }, [userName, payerName]);
 
-  const currentPlan = getPlanSpecById(account.planId);
+  const billingDisplay = resolveEffectiveBillingDisplay(account, isOwnerAdmin);
   const selectedItem: BillingCatalogItem | null = selectedItemId
     ? getCatalogItemById(selectedItemId)
     : null;
@@ -233,10 +231,7 @@ export function BillingView({
   const revenueMetrics = useMemo(() => computeRevenueMetrics(allRequests), [allRequests]);
   const safeAbaPayLink = sanitizeAbaPayLink(studioConfig.abaPayLink);
   const telegramSupportHref = buildTelegramSupportHref(studioConfig.supportContact);
-  const isAbaConfigured =
-    Boolean(studioConfig.khqrImageUrl) ||
-    (Boolean(studioConfig.accountNumber.trim()) &&
-      !studioConfig.accountNumber.toLowerCase().includes('set your aba'));
+  const isAbaConfigured = Boolean(studioConfig.khqrImageUrl);
 
   const navTabs = useMemo(() => {
     const items: Array<{ id: BillingSectionTab; label: string; count?: number }> = [
@@ -257,16 +252,6 @@ export function BillingView({
     setSelectedItemId(itemId);
     setLocalBanner(null);
     setCheckoutChannel('khqr');
-  };
-
-  const handleCopyAccountNumber = async (field: 'usd' | 'khr', value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopiedField(field);
-      window.setTimeout(() => setCopiedField((prev) => (prev === field ? null : prev)), 1800);
-    } catch {
-      setCopiedField(null);
-    }
   };
 
   const handleDownloadQrImage = () => {
@@ -472,20 +457,17 @@ export function BillingView({
           items={[
             {
               label: 'Active Plan',
-              value: `${currentPlan.name}${currentPlan.commercialLicense ? ' · Commercial' : ''}`,
+              value: billingDisplay.summaryPlanLabel,
               icon: <Crown className="w-4 h-4" />,
             },
             {
               label: 'Studio Credits Remaining',
-              value: `${account.creditsBalance} credits`,
+              value: billingDisplay.summaryCreditsLabel,
               icon: <Coins className="w-4 h-4" />,
             },
             {
               label: 'Audio Export Tier',
-              value:
-                currentPlan.maxQuality === 'master'
-                  ? 'Master 320 kbps & FLAC'
-                  : 'Standard 128 kbps MP3',
+              value: billingDisplay.summaryQualityLabel,
               icon: <ShieldCheck className="w-4 h-4" />,
             },
           ]}
@@ -495,6 +477,32 @@ export function BillingView({
       {/* TAB 1: PLANS & CREDITS */}
       {sectionTab === 'plans' && (
         <div className="space-y-6">
+          {isOwnerAdmin && (
+            <div className="rounded-2xl border border-navy-200 bg-gradient-to-r from-navy-50 via-white to-gold-50/70 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <IconBadge tone="gold" size="sm">
+                  <Crown className="w-4 h-4" />
+                </IconBadge>
+                <div className="space-y-0.5">
+                  <div className="text-sm font-bold text-navy-950">
+                    Owner Account — Full Studio Access is Permanently Free
+                  </div>
+                  <p className="text-xs text-slate-600">
+                    Every feature, Master 320 kbps &amp; FLAC export, and unlimited credits are unlocked for your owner account with zero deductions. The cards below show your customer pricing.
+                  </p>
+                </div>
+              </div>
+              <StudioButton
+                variant="primary"
+                size="sm"
+                onClick={() => setSectionTab('owner')}
+                className="shrink-0"
+              >
+                <Crown className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Open Owner Revenue</span>
+              </StudioButton>
+            </div>
+          )}
           {/* Interactive ABA / KHQR Checkout Panel */}
           {selectedItem && (
             <SurfaceCard
@@ -638,7 +646,7 @@ export function BillingView({
                             <p className="text-xs text-slate-600 leading-relaxed">
                               {isOwnerAdmin
                                 ? 'Tip: Upload your ABA KHQR image in the Owner Revenue tab so customers can scan directly.'
-                                : 'Copy the ABA account number below to transfer via ABA Mobile, ACLEDA, or Wing.'}
+                                : 'Scan the ABA KHQR code with ABA Mobile, ACLEDA, Wing, or Bakong to complete payment.'}
                             </p>
                             {safeAbaPayLink && (
                               <a
@@ -654,79 +662,14 @@ export function BillingView({
                           </div>
                         )}
 
-                        {/* Account Holder + USD & KHR Account Numbers + Copy */}
+                        {/* Account Holder & Instructions (QR-only, no bank account number displayed) */}
                         <div className="space-y-2 text-xs">
-                          <div className="flex items-center justify-between gap-2 text-slate-600">
+                          <div className="flex items-center justify-between gap-2 bg-canvas border border-slate-200 rounded-xl px-3 py-2 text-slate-600">
                             <span>Account Holder</span>
                             <span className="font-semibold text-navy-950">
                               {studioConfig.accountHolder}
                             </span>
                           </div>
-                          <div className="flex items-center justify-between gap-2 bg-canvas border border-slate-200 rounded-xl px-3 py-2">
-                            <div className="min-w-0">
-                              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                                USD Account (គណនី USD)
-                              </div>
-                              <div className="font-mono text-sm font-bold text-navy-950 truncate">
-                                {studioConfig.accountNumber}
-                              </div>
-                            </div>
-                            <StudioButton
-                              variant="secondary"
-                              size="sm"
-                              onClick={() =>
-                                void handleCopyAccountNumber('usd', studioConfig.accountNumber)
-                              }
-                              aria-label="Copy ABA USD account number"
-                            >
-                              {copiedField === 'usd' ? (
-                                <>
-                                  <Check className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
-                                  <span>Copied</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                                  <span>Copy</span>
-                                </>
-                              )}
-                            </StudioButton>
-                          </div>
-                          {studioConfig.khrAccountNumber.trim() && (
-                            <div className="flex items-center justify-between gap-2 bg-canvas border border-slate-200 rounded-xl px-3 py-2">
-                              <div className="min-w-0">
-                                <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                                  KHR Account (គណនី KHR)
-                                </div>
-                                <div className="font-mono text-sm font-bold text-navy-950 truncate">
-                                  {studioConfig.khrAccountNumber}
-                                </div>
-                              </div>
-                              <StudioButton
-                                variant="secondary"
-                                size="sm"
-                                onClick={() =>
-                                  void handleCopyAccountNumber('khr', studioConfig.khrAccountNumber)
-                                }
-                                aria-label="Copy ABA KHR account number"
-                              >
-                                {copiedField === 'khr' ? (
-                                  <>
-                                    <Check
-                                      className="w-3.5 h-3.5 text-emerald-600"
-                                      aria-hidden="true"
-                                    />
-                                    <span>Copied</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                                    <span>Copy</span>
-                                  </>
-                                )}
-                              </StudioButton>
-                            </div>
-                          )}
                           {studioConfig.khqrNote && (
                             <p className="text-xs text-slate-600 leading-relaxed pt-1">
                               {studioConfig.khqrNote}
@@ -926,7 +869,7 @@ export function BillingView({
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
               {SUBSCRIPTION_PLANS.map((plan) => {
-                const isCurrent = account.planId === plan.id;
+                const isCurrent = billingDisplay.effectivePlanId === plan.id;
                 const price =
                   billingCycle === 'yearly' ? plan.yearlyPriceUsd : plan.monthlyPriceUsd;
                 const itemId: CheckoutItemId | null =
@@ -965,7 +908,7 @@ export function BillingView({
                         )}
                         {isCurrent && !plan.highlight && (
                           <span className="text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700">
-                            Current Plan
+                            {isOwnerAdmin ? 'Owner Free' : 'Current Plan'}
                           </span>
                         )}
                       </div>
@@ -1017,12 +960,20 @@ export function BillingView({
                         >
                           <Sparkles className="w-4 h-4" aria-hidden="true" />
                           <span>
-                            {isCurrent ? `Renew ${plan.name}` : `Pay via ABA · ${plan.name}`}
+                            {isOwnerAdmin
+                              ? `Preview ABA Checkout · ${plan.name}`
+                              : isCurrent
+                                ? `Renew ${plan.name}`
+                                : `Pay via ABA · ${plan.name}`}
                           </span>
                         </StudioButton>
                       ) : (
                         <StudioButton variant="secondary" size="lg" fullWidth disabled>
-                          {isCurrent ? 'Active Free Starter' : 'Included Free Tier'}
+                          {isOwnerAdmin
+                            ? 'Customer Free Tier'
+                            : isCurrent
+                              ? 'Active Free Starter'
+                              : 'Included Free Tier'}
                         </StudioButton>
                       )}
                     </div>
@@ -1079,7 +1030,9 @@ export function BillingView({
                     fullWidth
                     onClick={() => handleOpenCheckout(pack.id)}
                   >
-                    Buy {pack.creditsGranted} Credits via ABA
+                    {isOwnerAdmin
+                      ? `Preview ${pack.creditsGranted} Credits Checkout`
+                      : `Buy ${pack.creditsGranted} Credits via ABA`}
                   </StudioButton>
                 </SurfaceCard>
               ))}
@@ -1091,15 +1044,14 @@ export function BillingView({
             <div className="pb-3 border-b border-slate-200/80">
               <h3 className="text-sm font-bold text-navy-950">How Studio Credits Work</h3>
               <p className="text-xs text-slate-600">
-                Simple, transparent pricing across Voice Studio, Song Studio, Audiobooks, and Meeting Reports.
+                Simple, transparent pricing across Voice Studio, Song Studio, and Audiobooks.
               </p>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4">
               {[
                 { label: 'Voice Clip', cost: `${CREDIT_COSTS.voiceClip} credit` },
                 { label: 'Song Lyrics', cost: `${CREDIT_COSTS.songCompose} credit` },
                 { label: 'Audiobook Chapter', cost: `${CREDIT_COSTS.audiobookChapter} credits` },
-                { label: 'Meeting Report', cost: `${CREDIT_COSTS.meetingReport} credits` },
                 { label: 'Full Song Master', cost: `${CREDIT_COSTS.songProduce} credits` },
               ].map((row) => (
                 <div
@@ -1459,44 +1411,6 @@ export function BillingView({
                       }
                       maxLength={80}
                       className="w-full min-h-[40px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-xl text-navy-950 focus:outline-none focus:border-navy-700"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="owner-account-number"
-                      className="block text-xs font-semibold text-slate-700"
-                    >
-                      ABA Account Number (USD)
-                    </label>
-                    <input
-                      id="owner-account-number"
-                      type="text"
-                      value={configDraft.accountNumber}
-                      onChange={(e) =>
-                        setConfigDraft((prev) => ({ ...prev, accountNumber: e.target.value }))
-                      }
-                      placeholder="e.g., 004 534 031"
-                      maxLength={80}
-                      className="w-full min-h-[40px] px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-xl text-navy-950 focus:outline-none focus:border-navy-700"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="owner-khr-account-number"
-                      className="block text-xs font-semibold text-slate-700"
-                    >
-                      ABA Account Number (KHR)
-                    </label>
-                    <input
-                      id="owner-khr-account-number"
-                      type="text"
-                      value={configDraft.khrAccountNumber}
-                      onChange={(e) =>
-                        setConfigDraft((prev) => ({ ...prev, khrAccountNumber: e.target.value }))
-                      }
-                      placeholder="e.g., 600 020 397"
-                      maxLength={80}
-                      className="w-full min-h-[40px] px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-xl text-navy-950 focus:outline-none focus:border-navy-700"
                     />
                   </div>
                   <div className="space-y-1.5">

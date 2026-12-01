@@ -119,7 +119,6 @@ export type WorkspaceTab =
   | 'audiobook'
   | 'studio'
   | 'song'
-  | 'meeting'
   | 'voices'
   | 'library'
   | 'billing'

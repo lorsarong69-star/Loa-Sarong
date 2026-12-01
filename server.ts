@@ -66,12 +66,6 @@ import {
   validateBookMagicBytes,
 } from './src/utils/wholeBookParser.ts';
 import {
-  countTranscriptWords,
-  normalizeMeetingReportPayload,
-  validateMeetingReportInput,
-  validateMeetingTranscribeInput,
-} from './src/utils/meetingUtils.ts';
-import {
   buildSongVocalDirection,
   formatLyricsForDuetVocal,
   getSongGenreById,
@@ -98,8 +92,14 @@ import {
   isValidTelegramBotToken,
   isValidTelegramChatId,
 } from './src/utils/telegramUtils.ts';
+import { buildRobotsTxt, buildSitemapXml } from './src/utils/seoUtils.ts';
+import {
+  isAllowedGoogleMediaUrl,
+  resolveSafeBaseUrlFromHeaders,
+} from './src/utils/securityUtils.ts';
 import type { UploadedBookFileFormat } from './src/types/audiobook.ts';
 import {
+  ClipOwnershipError,
   clearUserAudioClips,
   deleteUserAudioClip,
   deleteUserVideoRecord,
@@ -114,7 +114,6 @@ import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
 const execFileAsync = promisify(execFile);
 const TTS_MODEL = 'gemini-3.8-flash-tts';
 const TTS_FALLBACK_MODEL = 'gemini-3.8-flash-lite-tts';
-const TRANSCRIBE_MODEL = 'gemini-3.5-transcribe';
 const BOOK_MODEL = 'gemini-4-hydrogen';
 const BOOK_FALLBACK_MODEL = 'gemini-3.1-flash-lite';
 const VIDEO_MODEL = 'gemini-omni-1.2-flash';
@@ -171,6 +170,7 @@ function getInteractionsAiClient(): GoogleGenAI {
 
 interface VideoJobRecord {
   jobId: string;
+  ownerUid: string;
   status: VideoJobStatus;
   model: string;
   prompt: string;
@@ -294,6 +294,9 @@ async function runVideoAnimationJob(
     if (videoPart?.data) {
       videoBuffer = Buffer.from(videoPart.data, 'base64');
     } else if (videoPart?.uri) {
+      if (!isAllowedGoogleMediaUrl(videoPart.uri)) {
+        throw new Error('Rejected untrusted video media URI.');
+      }
       const apiKey = process.env.GEMINI_API_KEY || '';
       const mediaResp = await fetch(videoPart.uri, {
         headers: apiKey ? { 'x-goog-api-key': apiKey } : undefined,
@@ -1114,6 +1117,13 @@ async function startServer() {
   app.use(compression({ threshold: 1024 }));
   app.use((_req, res, next) => {
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+    res.setHeader('Cache-Control', 'no-store, private');
     next();
   });
   app.use(
@@ -1127,6 +1137,18 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, model: TTS_MODEL });
+  });
+
+  app.get('/robots.txt', (req, res) => {
+    res.type('text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(buildRobotsTxt(resolveSafeBaseUrl(req)));
+  });
+
+  app.get('/sitemap.xml', (req, res) => {
+    res.type('application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(buildSitemapXml(resolveSafeBaseUrl(req)));
   });
 
   app.post('/api/auth/sync', requireAuth, async (req: AuthRequest, res) => {
@@ -1238,6 +1260,9 @@ async function startServer() {
 
       return res.status(201).json({ clip: saved });
     } catch (err) {
+      if (err instanceof ClipOwnershipError) {
+        return res.status(403).json({ error: err.message });
+      }
       const message = err instanceof Error ? err.message : 'Failed to save audio clip.';
       return res.status(500).json({ error: message });
     }
@@ -1353,7 +1378,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/tts/synthesize', async (req, res) => {
+  app.post('/api/tts/synthesize', requireAuth, async (req: AuthRequest, res) => {
     try {
       const body = req.body ?? {};
       const text = typeof body.text === 'string' ? body.text.trim() : '';
@@ -1423,7 +1448,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/tts/preview', async (req, res) => {
+  app.post('/api/tts/preview', requireAuth, async (req: AuthRequest, res) => {
     try {
       const voiceId = typeof req.body?.voiceId === 'string' ? req.body.voiceId : 'sophea-news';
       const rawStyle =
@@ -1473,7 +1498,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/audio/convert', async (req, res) => {
+  app.post('/api/audio/convert', requireAuth, async (req: AuthRequest, res) => {
     try {
       const body = req.body ?? {};
       const wavBase64 = typeof body.wavBase64 === 'string' ? body.wavBase64 : '';
@@ -1522,7 +1547,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/audio/merge', async (req, res) => {
+  app.post('/api/audio/merge', requireAuth, async (req: AuthRequest, res) => {
     try {
       const body = req.body ?? {};
       const rawList = Array.isArray(body.wavBase64List) ? body.wavBase64List : [];
@@ -1596,8 +1621,12 @@ async function startServer() {
     }
   });
 
-  app.post('/api/video/animate', async (req, res) => {
+  app.post('/api/video/animate', requireAuth, async (req: AuthRequest, res) => {
     try {
+      const uid = req.user?.uid;
+      if (!uid) {
+        return res.status(401).json({ error: 'Please sign in first.' });
+      }
       const validated = validateVideoAnimateInput(req.body ?? {});
       if (!validated.ok) {
         return res.status(400).json({ error: validated.error });
@@ -1611,9 +1640,10 @@ async function startServer() {
         validated.value.motionDirectionId,
       );
 
-      const jobId = `vid-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+      const jobId = `vid-${Date.now()}-${crypto.randomBytes(16).toString('hex')}`;
       const job: VideoJobRecord = {
         jobId,
+        ownerUid: uid,
         status: 'processing',
         model: VIDEO_MODEL,
         prompt: composedPrompt,
@@ -1645,9 +1675,9 @@ async function startServer() {
     }
   });
 
-  app.get('/api/video/jobs/:jobId', (req, res) => {
+  app.get('/api/video/jobs/:jobId', requireAuth, (req: AuthRequest, res) => {
     const job = videoJobs.get(req.params.jobId);
-    if (!job) {
+    if (!job || job.ownerUid !== req.user?.uid) {
       return res.status(404).json({ error: 'Video generation job not found or expired.' });
     }
 
@@ -1693,9 +1723,9 @@ async function startServer() {
     });
   });
 
-  app.get('/api/video/jobs/:jobId/media', (req, res) => {
+  app.get('/api/video/jobs/:jobId/media', requireAuth, (req: AuthRequest, res) => {
     const job = videoJobs.get(req.params.jobId);
-    if (!job || job.status !== 'completed' || !job.videoBuffer) {
+    if (!job || job.ownerUid !== req.user?.uid || job.status !== 'completed' || !job.videoBuffer) {
       return res.status(404).json({ error: 'Generated video media is not available.' });
     }
 
@@ -1735,7 +1765,7 @@ async function startServer() {
   // =========================================================================
   // Kids' Book Design AI Endpoints (100% Gemini Free-Tier Eligible)
   // =========================================================================
-  app.post('/api/books/generate-story', async (req, res) => {
+  app.post('/api/books/generate-story', requireAuth, async (req: AuthRequest, res) => {
     try {
       const body = req.body ?? {};
       const idea = typeof body.idea === 'string' ? body.idea.trim() : '';
@@ -2072,7 +2102,7 @@ async function startServer() {
     };
   };
 
-  app.post('/api/books/generate-illustration', async (req, res) => {
+  app.post('/api/books/generate-illustration', requireAuth, async (req: AuthRequest, res) => {
     try {
       const body = req.body ?? {};
       const scenePrompt = typeof body.scenePrompt === 'string' ? body.scenePrompt.trim() : '';
@@ -2124,7 +2154,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/books/improve-illustration', async (req, res) => {
+  app.post('/api/books/improve-illustration', requireAuth, async (req: AuthRequest, res) => {
     try {
       const body = req.body ?? {};
       const scenePrompt = typeof body.scenePrompt === 'string' ? body.scenePrompt.trim() : '';
@@ -2186,7 +2216,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/audiobook/convert-script', async (req, res) => {
+  app.post('/api/audiobook/convert-script', requireAuth, async (req: AuthRequest, res) => {
     try {
       const validated = validateAudioConvertInput(req.body ?? {});
       if (!validated.ok) {
@@ -2423,7 +2453,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/audiobook/extract-book', async (req, res) => {
+  app.post('/api/audiobook/extract-book', requireAuth, async (req: AuthRequest, res) => {
     try {
       const body = req.body ?? {};
       const fileName = typeof body.fileName === 'string' ? body.fileName.trim() : '';
@@ -2487,209 +2517,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/meeting/transcribe', async (req, res) => {
-    try {
-      const validation = validateMeetingTranscribeInput(req.body ?? {});
-      if (!validation.ok) {
-        return res.status(validation.status).json({ error: validation.error });
-      }
-
-      const ai = getAiClient();
-      const apiMimeType =
-        validation.mimeType === 'audio/mpeg' ? 'audio/mp3' : validation.mimeType;
-
-      const languageInstruction =
-        validation.languageHint === 'khmer'
-          ? 'The audio is primarily in Khmer (ភាសាខ្មែរ). Transcribe accurately using standard Khmer Unicode script.'
-          : validation.languageHint === 'english'
-            ? 'The audio is primarily in English. Transcribe accurately with clean punctuation.'
-            : 'The audio may contain Khmer (ភាសាខ្មែរ), English, or code-switched bilingual Khmer and English. Transcribe each spoken segment accurately in its original language using standard Khmer Unicode and English text.';
-
-      const transcribePrompt = [
-        'Transcribe this meeting audio verbatim and accurately.',
-        languageInstruction,
-        'Label speakers when multiple voices are clearly distinguishable (for example, "Speaker 1:", "Speaker 2:").',
-        'Return only the clean meeting transcript text without extra commentary or markdown fences.',
-      ].join(' ');
-
-      const audioPart = {
-        inlineData: {
-          mimeType: apiMimeType,
-          data: validation.audioBase64,
-        },
-      };
-
-      const response = await enqueueGeminiCall(() =>
-        callGeminiWithRetry(
-          () =>
-            ai.models.generateContent({
-              model: TRANSCRIBE_MODEL,
-              contents: { parts: [audioPart, { text: transcribePrompt }] },
-            }),
-          1,
-        ),
-      );
-
-      const transcript = (response.text || '').trim();
-      if (!transcript) {
-        return res.status(422).json({
-          error:
-            'No speech was detected in this recording. Please ensure your microphone captured clear audio and try again.',
-        });
-      }
-
-      return res.json({
-        transcript,
-        model: TRANSCRIBE_MODEL,
-        wordCount: countTranscriptWords(transcript),
-        languageHint: validation.languageHint,
-      });
-    } catch (err) {
-      const formatted = formatApiError(err);
-      return res.status(formatted.status).json({
-        error: formatted.message,
-        retryAfterSeconds: formatted.retryAfterSeconds,
-      });
-    }
-  });
-
-  app.post('/api/meeting/report', async (req, res) => {
-    try {
-      const validation = validateMeetingReportInput(req.body ?? {});
-      if (!validation.ok) {
-        return res.status(validation.status).json({ error: validation.error });
-      }
-
-      const ai = getAiClient();
-
-      const languageGuidance =
-        validation.language === 'khmer'
-          ? 'Write the entire meeting report (title, executive summary, key points, decisions, action items, and next steps) in natural, professional formal Khmer (ភាសាខ្មែរ).'
-          : validation.language === 'english'
-            ? 'Write the entire meeting report in clear, concise, professional English.'
-            : 'Write the meeting report clearly in bilingual Khmer and English (or preserve Khmer terms alongside clear English executive phrasing so both Khmer and English stakeholders can read it immediately).';
-
-      const templateGuidance =
-        validation.template === 'action-focused'
-          ? 'Prioritize concrete action items, clear owners, deadlines, and priority levels. Keep the executive summary tight (2-3 sentences).'
-          : validation.template === 'detailed'
-            ? 'Produce comprehensive meeting minutes with thorough key discussion points (6-10 bullets), all explicit decisions, detailed action items, and follow-up next steps.'
-            : 'Produce a crisp executive summary report: 1 clear overview paragraph, 4-6 high-signal discussion points, key decisions made, concrete action items, and immediate next steps.';
-
-      const reportPrompt = [
-        'You are a senior executive chief-of-staff who converts raw meeting transcripts into structured, accurate, actionable meeting reports.',
-        'Base every fact, name, decision, and deadline strictly on the provided transcript. Do not fabricate participants, figures, or commitments that were not discussed.',
-        'If an action item has no named owner in the transcript, set owner to "Unassigned". If no deadline is stated, set dueDate to "TBD".',
-        languageGuidance,
-        templateGuidance,
-        validation.title ? `Preferred meeting title: ${validation.title}` : '',
-        '',
-        'MEETING TRANSCRIPT:',
-        validation.transcript,
-      ]
-        .filter(Boolean)
-        .join('\n');
-
-      const reportSchema = {
-        type: Type.OBJECT,
-        properties: {
-          title: { type: Type.STRING },
-          executiveSummary: { type: Type.STRING },
-          participants: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-          },
-          keyPoints: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-          },
-          decisions: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-          },
-          actionItems: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                task: { type: Type.STRING },
-                owner: { type: Type.STRING },
-                dueDate: { type: Type.STRING },
-                priority: { type: Type.STRING },
-              },
-              required: ['task', 'owner', 'dueDate', 'priority'],
-            },
-          },
-          nextSteps: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-          },
-        },
-        required: [
-          'title',
-          'executiveSummary',
-          'participants',
-          'keyPoints',
-          'decisions',
-          'actionItems',
-          'nextSteps',
-        ],
-      };
-
-      const requestReport = async (modelName: string) =>
-        ai.models.generateContent({
-          model: modelName,
-          contents: reportPrompt,
-          config: {
-            responseMimeType: 'application/json',
-            responseSchema: reportSchema,
-            thinkingConfig:
-              modelName === BOOK_MODEL ? { thinkingLevel: ThinkingLevel.LOW } : undefined,
-          },
-        });
-
-      let usedModel = BOOK_MODEL;
-      const response = await enqueueGeminiCall(async () => {
-        try {
-          return await callGeminiWithRetry(() => requestReport(BOOK_MODEL), 1);
-        } catch (err) {
-          if (isFallbackEligibleModelError(err)) {
-            usedModel = BOOK_FALLBACK_MODEL;
-            return await callGeminiWithRetry(() => requestReport(BOOK_FALLBACK_MODEL), 1);
-          }
-          throw err;
-        }
-      });
-
-      const rawText = response.text?.trim() || '';
-      if (!rawText) {
-        throw new Error('The AI report converter returned an empty response. Please try again.');
-      }
-
-      const parsed = JSON.parse(rawText) as Record<string, unknown>;
-      const normalizedReport = normalizeMeetingReportPayload(parsed, {
-        title: validation.title,
-        meetingDate: validation.meetingDate,
-        language: validation.language,
-        template: validation.template,
-        durationSeconds: validation.durationSeconds,
-        transcript: validation.transcript,
-      });
-
-      return res.json({
-        report: normalizedReport,
-        model: usedModel,
-      });
-    } catch (err) {
-      const formatted = formatApiError(err);
-      return res.status(formatted.status).json({
-        error: formatted.message,
-        retryAfterSeconds: formatted.retryAfterSeconds,
-      });
-    }
-  });
-
-  app.post('/api/song/compose', async (req, res) => {
+  app.post('/api/song/compose', requireAuth, async (req: AuthRequest, res) => {
     try {
       const validation = validateSongComposeInput(req.body ?? {});
       if (!validation.ok) {
@@ -2829,7 +2657,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/song/produce', async (req, res) => {
+  app.post('/api/song/produce', requireAuth, async (req: AuthRequest, res) => {
     try {
       const validation = validateSongProduceInput(req.body ?? {});
       if (!validation.ok) {
@@ -3044,13 +2872,13 @@ async function startServer() {
   }
 
   function resolveSafeBaseUrl(req: express.Request): string {
-    const configured = process.env.APP_URL?.trim();
-    if (configured && /^https?:\/\//i.test(configured)) {
-      return configured.replace(/\/+$/, '');
-    }
-    const proto = req.headers['x-forwarded-proto'] === 'https' ? 'https' : req.protocol || 'http';
-    const host = req.get('host') || `localhost:${PORT}`;
-    return `${proto}://${host}`;
+    return resolveSafeBaseUrlFromHeaders({
+      configuredAppUrl: process.env.APP_URL,
+      forwardedProto: req.headers['x-forwarded-proto'],
+      protocol: req.protocol,
+      hostHeader: req.get('host'),
+      fallbackPort: PORT,
+    });
   }
 
   app.get('/api/billing/status', requireAuth, (_req: AuthRequest, res) => {
@@ -3187,7 +3015,7 @@ async function startServer() {
       params.set('line_items[0][price_data][product_data][name]', `Samleng Studio — ${item.name}`);
       params.set(
         'line_items[0][price_data][product_data][description]',
-        `${item.creditsGranted} Studio Credits for Khmer & English Voice, Song, Audiobook & Meeting Studio`,
+        `${item.creditsGranted} Studio Credits for Khmer & English Voice, Song, Audiobook & Podcast Studio`,
       );
       if (item.kind === 'subscription') {
         params.set(

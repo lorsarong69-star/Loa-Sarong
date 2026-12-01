@@ -4,11 +4,15 @@ import {
   axisBottom,
   curveCatmullRom,
   easeCubicOut,
+  interrupt as d3Interrupt,
   line,
   pointer,
   scaleLinear,
   scaleLog,
   select,
+  transition as d3Transition,
+  type BaseType,
+  type Selection,
 } from 'd3';
 import {
   PITCH_CURVE_MAX_HZ,
@@ -19,6 +23,46 @@ import {
   formatFrequencyTick,
   type FrequencyCurvePoint,
 } from '../utils/pitchCurveUtils';
+
+type AttrValue<Datum> = string | number | ((d: Datum) => string | number);
+
+/**
+ * Safely animates a D3 selection without ever crashing if a production bundler
+ * strips Selection.prototype.interrupt / .transition side effects.
+ */
+function animateOrApply<GElement extends Element, Datum, PElement extends BaseType, PDatum>(
+  selection: Selection<GElement, Datum, PElement, PDatum>,
+  duration: number,
+  attrs: Record<string, AttrValue<Datum>>,
+): void {
+  selection.each(function () {
+    try {
+      d3Interrupt(this);
+    } catch {
+      // Ignore if node has no active D3 transitions
+    }
+  });
+
+  if (duration > 0 && typeof selection.transition === 'function') {
+    const trans = selection.transition(d3Transition().duration(duration).ease(easeCubicOut));
+    for (const [name, value] of Object.entries(attrs)) {
+      if (typeof value === 'function') {
+        trans.attr(name, (d) => value(d));
+      } else {
+        trans.attr(name, value);
+      }
+    }
+    return;
+  }
+
+  for (const [name, value] of Object.entries(attrs)) {
+    if (typeof value === 'function') {
+      selection.attr(name, (d) => value(d));
+    } else {
+      selection.attr(name, value);
+    }
+  }
+}
 
 interface PitchWaveVisualizerProps {
   pitchSemitones: number;
@@ -192,26 +236,22 @@ export function PitchWaveVisualizer({
       .attr('opacity', model.semitones === 0 ? 0.35 : 0.78);
 
     // Active shifted output curve + translucent gradient fill
-    svg
+    const shiftedAreaSel = svg
       .select<SVGPathElement>('path.pitch-shifted-area')
-      .interrupt()
-      .attr('fill', `url(#pitch-area-${gradientId})`)
-      .transition()
-      .duration(duration)
-      .ease(easeCubicOut)
-      .attr('d', shiftedAreaData);
+      .attr('fill', `url(#pitch-area-${gradientId})`);
+    animateOrApply(shiftedAreaSel, duration, {
+      d: shiftedAreaData,
+    });
 
-    svg
+    const shiftedLineSel = svg
       .select<SVGPathElement>('path.pitch-shifted-line')
-      .interrupt()
       .attr('stroke-width', 2.2)
       .attr('stroke-linecap', 'round')
-      .attr('stroke-linejoin', 'round')
-      .transition()
-      .duration(duration)
-      .ease(easeCubicOut)
-      .attr('stroke', strokeColor)
-      .attr('d', shiftedPathData);
+      .attr('stroke-linejoin', 'round');
+    animateOrApply(shiftedLineSel, duration, {
+      stroke: strokeColor,
+      d: shiftedPathData,
+    });
 
     // Fundamental (F0) & harmonic peak markers
     const markersGroup = svg.select<SVGGElement>('g.pitch-markers');
@@ -223,7 +263,7 @@ export function PitchWaveVisualizer({
     const baseF0Y = yScale(baseF0Point?.baselineNorm ?? f0.shiftedNorm);
 
     // Vertical drop-line at shifted F0
-    markersGroup
+    const f0GuideSel = markersGroup
       .selectAll<SVGLineElement, number>('line.f0-guide')
       .data([f0X])
       .join('line')
@@ -233,16 +273,14 @@ export function PitchWaveVisualizer({
       .attr('stroke', strokeColor)
       .attr('stroke-width', 1)
       .attr('stroke-dasharray', '2 2')
-      .attr('opacity', 0.55)
-      .interrupt()
-      .transition()
-      .duration(duration)
-      .ease(easeCubicOut)
-      .attr('x1', (d) => d)
-      .attr('x2', (d) => d);
+      .attr('opacity', 0.55);
+    animateOrApply(f0GuideSel, duration, {
+      x1: (d) => d,
+      x2: (d) => d,
+    });
 
     // Subtle peak-to-peak shift bridge from baseline F0 to shifted F0 when pitch != 0
-    markersGroup
+    const f0ShiftBarSel = markersGroup
       .selectAll<SVGLineElement, number>('line.f0-shift-bar')
       .data(model.semitones !== 0 ? [1] : [])
       .join('line')
@@ -252,13 +290,11 @@ export function PitchWaveVisualizer({
       .attr('stroke', strokeColor)
       .attr('stroke-width', 1.25)
       .attr('stroke-dasharray', '2 2')
-      .attr('opacity', 0.55)
-      .interrupt()
-      .transition()
-      .duration(duration)
-      .ease(easeCubicOut)
-      .attr('x2', f0X)
-      .attr('y2', f0Y);
+      .attr('opacity', 0.55);
+    animateOrApply(f0ShiftBarSel, duration, {
+      x2: f0X,
+      y2: f0Y,
+    });
 
     // Hollow slate anchor dot at natural 0 st F0 peak when shifted
     markersGroup
@@ -274,7 +310,7 @@ export function PitchWaveVisualizer({
       .attr('stroke-width', 1.5);
 
     // Secondary harmonic dots (2xF0, 3xF0)
-    markersGroup
+    const harmonicDotsSel = markersGroup
       .selectAll<SVGCircleElement, (typeof model.harmonicMarkers)[number]>('circle.harmonic-dot')
       .data(model.harmonicMarkers.slice(1), (d) => d.label)
       .join('circle')
@@ -282,16 +318,14 @@ export function PitchWaveVisualizer({
       .attr('r', 2.6)
       .attr('fill', '#ffffff')
       .attr('stroke', strokeColor)
-      .attr('stroke-width', 1.5)
-      .interrupt()
-      .transition()
-      .duration(duration)
-      .ease(easeCubicOut)
-      .attr('cx', (d) => xScale(d.shiftedHz))
-      .attr('cy', (d) => yScale(d.shiftedNorm));
+      .attr('stroke-width', 1.5);
+    animateOrApply(harmonicDotsSel, duration, {
+      cx: (d) => xScale(d.shiftedHz),
+      cy: (d) => yScale(d.shiftedNorm),
+    });
 
     // Primary fundamental F0 dot
-    markersGroup
+    const f0DotSel = markersGroup
       .selectAll<SVGCircleElement, number>('circle.f0-dot')
       .data([1])
       .join('circle')
@@ -299,18 +333,16 @@ export function PitchWaveVisualizer({
       .attr('r', 4)
       .attr('fill', strokeColor)
       .attr('stroke', '#ffffff')
-      .attr('stroke-width', 1.75)
-      .interrupt()
-      .transition()
-      .duration(duration)
-      .ease(easeCubicOut)
-      .attr('cx', f0X)
-      .attr('cy', f0Y);
+      .attr('stroke-width', 1.75);
+    animateOrApply(f0DotSel, duration, {
+      cx: f0X,
+      cy: f0Y,
+    });
 
     // Compact F0 label badge positioned cleanly beside the fundamental peak
     const labelAnchor = f0X > innerRight - 64 ? 'end' : 'start';
     const labelOffset = labelAnchor === 'end' ? -7 : 7;
-    markersGroup
+    const f0LabelSel = markersGroup
       .selectAll<SVGTextElement, number>('text.f0-label')
       .data([1])
       .join('text')
@@ -320,13 +352,11 @@ export function PitchWaveVisualizer({
       .attr('font-weight', '700')
       .attr('font-family', 'ui-monospace, SFMono-Regular, Menlo, monospace')
       .attr('fill', model.semitones > 0 ? '#916726' : strokeColor)
-      .text(`F0 ${f0.shiftedHz}Hz`)
-      .interrupt()
-      .transition()
-      .duration(duration)
-      .ease(easeCubicOut)
-      .attr('x', f0X + labelOffset)
-      .attr('y', Math.max(innerTop - 3, f0Y - 6));
+      .text(`F0 ${f0.shiftedHz}Hz`);
+    animateOrApply(f0LabelSel, duration, {
+      x: f0X + labelOffset,
+      y: Math.max(innerTop - 3, f0Y - 6),
+    });
 
     // Interactive pointer hover crosshair & readout
     const hoverGroup = svg.select<SVGGElement>('g.pitch-hover');
@@ -373,7 +403,15 @@ export function PitchWaveVisualizer({
       });
 
     return () => {
-      svg.selectAll('*').interrupt();
+      svg.selectAll('*').each(function () {
+        if (this) {
+          try {
+            d3Interrupt(this as Element);
+          } catch {
+            // Ignore cleanup interrupt errors
+          }
+        }
+      });
     };
   }, [model, chartWidth, gradientId]);
 

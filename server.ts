@@ -108,10 +108,18 @@ import {
   saveUserAudioClip,
   saveUserVideoRecord,
 } from './src/db/clips.ts';
+import {
+  isFfmpegUnavailableError,
+  mergeWavBuffersPureJs,
+  mixSongWavsPureJs,
+  processWavPureJs,
+  resolveFfmpegBinaryPath,
+} from './src/utils/ffmpegUtils.ts';
 import { getOrCreateUser } from './src/db/users.ts';
 import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
 
 const execFileAsync = promisify(execFile);
+const FFMPEG_BIN = resolveFfmpegBinaryPath();
 const TTS_MODEL = 'gemini-3.8-flash-tts';
 const TTS_FALLBACK_MODEL = 'gemini-3.8-flash-lite-tts';
 const BOOK_MODEL = 'gemini-4-hydrogen';
@@ -439,8 +447,18 @@ async function runFfmpegTranscode(options: {
 
     args.push(outputPath);
 
-    await execFileAsync('ffmpeg', args, { timeout: 30000 });
+    await execFileAsync(FFMPEG_BIN, args, { timeout: 30000 });
     return await fs.readFile(outputPath);
+  } catch (err) {
+    if (isFfmpegUnavailableError(err)) {
+      if (format === 'wav') {
+        return processWavPureJs(inputWav, normalize);
+      }
+      throw new Error(
+        `Audio conversion to ${format.toUpperCase()} is temporarily unavailable on this server. Please download WAV format instead.`,
+      );
+    }
+    throw err;
   } finally {
     await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
   }
@@ -464,7 +482,7 @@ async function runFfmpegMergeChapters(options: {
       await fs.writeFile(rawPath, wavBuffers[i]);
       // Standardize every chapter WAV to identical PCM format (44.1kHz mono s16le) so concat is seamless
       await execFileAsync(
-        'ffmpeg',
+        FFMPEG_BIN,
         [
           '-y',
           '-hide_banner',
@@ -489,7 +507,7 @@ async function runFfmpegMergeChapters(options: {
     if (clampedPause > 0 && normalizedPaths.length > 1) {
       pausePath = path.join(tempDir, 'pause.wav');
       await execFileAsync(
-        'ffmpeg',
+        FFMPEG_BIN,
         [
           '-y',
           '-hide_banner',
@@ -563,8 +581,18 @@ async function runFfmpegMergeChapters(options: {
     }
 
     args.push(outputPath);
-    await execFileAsync('ffmpeg', args, { timeout: 90000 });
+    await execFileAsync(FFMPEG_BIN, args, { timeout: 90000 });
     return await fs.readFile(outputPath);
+  } catch (err) {
+    if (isFfmpegUnavailableError(err)) {
+      if (format === 'wav') {
+        return mergeWavBuffersPureJs(wavBuffers, clampedPause);
+      }
+      throw new Error(
+        `Merging chapters to ${format.toUpperCase()} is temporarily unavailable on this server. Please choose WAV export instead.`,
+      );
+    }
+    throw err;
   } finally {
     await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
   }
@@ -586,7 +614,7 @@ async function runFfmpegMixSong(options: {
 
     if (!vocalWav) {
       await execFileAsync(
-        'ffmpeg',
+        FFMPEG_BIN,
         [
           '-y',
           '-hide_banner',
@@ -618,7 +646,7 @@ async function runFfmpegMixSong(options: {
     ].join(';');
 
     await execFileAsync(
-      'ffmpeg',
+      FFMPEG_BIN,
       [
         '-y',
         '-hide_banner',
@@ -644,6 +672,11 @@ async function runFfmpegMixSong(options: {
     );
 
     return await fs.readFile(outputPath);
+  } catch (err) {
+    if (isFfmpegUnavailableError(err)) {
+      return mixSongWavsPureJs({ backingWav, vocalWav, vocalMix });
+    }
+    throw err;
   } finally {
     await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
   }
